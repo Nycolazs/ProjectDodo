@@ -546,7 +546,7 @@ restart are marked on the screen. Environment variables set on the command line 
 | `audio.volume` | `0`-`100` | |
 | `audio.reverb` | `0`, `1` | `NX_AUDIO_REVERB` |
 | `audio.mute_background` | `0`, `1` | |
-| `input.layout` | `console`, `xbox` (`nintendo` is read as `console`) | |
+| `input.layout` | `auto` (default: confirm on the bottom button unless the controller is Nintendo's), `console`, `xbox` (`nintendo` is read as `console`) | |
 | `input.swap_xy` | `0`, `1` (Android: a controller whose X and Y arrive swapped) | |
 | `controls.glyphs` | `auto`, `switch`, `xbox`, `playstation` | |
 | `input.rumble` | `0`, `1` | |
@@ -584,7 +584,8 @@ does not react to it. Two copies of one controller (the real one and DS4Windows'
 first of them plays. A button the virtual copy does not have set can still come from the real controller: hide the real
 one from games to use only the copy's settings.
 
-- **Confirm / cancel layout:** Nintendo (A on the right) or Xbox/PlayStation (confirm on the bottom).
+- **Confirm / cancel layout:** Automatic (the default: A on the right for Nintendo's own controllers, confirm on the
+  bottom for every other), Nintendo (A on the right) or Xbox/PlayStation (confirm on the bottom).
 - **Button icons:** the game's own on-screen button prompts are redrawn for Xbox, PlayStation or Switch, or match
   the connected controller automatically. The icons are generated during setup from the game's own icon font
   (`tools/make_button_glyphs.py`), so no game artwork is shipped.
