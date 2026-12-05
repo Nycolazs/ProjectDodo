@@ -1290,6 +1290,12 @@ void crash(int sig, siginfo_t* info, void* uc) {
 }
 
 void game_thread(void*) {
+    // The game's main thread does much of each frame's CPU work, but only frame_time_probe (nvn_queue.cpp) brings a
+    // main thread into the ADPF session and the NX_AFFINITY placement, and that call site is Wonder's (main+e16ac).
+    // In ACNH it never runs: the session held only the replay and present threads, and with no touch on the screen
+    // the main thread drifted to the little cores (a Galaxy Tab S12+ fell from 30 to ~17 fps).
+    nx::plat::perf_hint_thread();
+    nx::plat::frame_thread_tick(1);  // role 1, the game main thread: placed off the little cores (frame_stats.cpp)
     try {
         nx::boot();
     } catch (const nx::LongJmp& j) {
