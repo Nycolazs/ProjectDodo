@@ -2986,6 +2986,12 @@ const Entry kLauncherZhTw[] = {
 };
 
 const Entry kLauncherVi[] = {
+    {"launcher.quit", "Thoát"},
+    {"launcher.language", "Ngôn ngữ trình khởi chạy"},
+    {"launcher.language.desc", "Ngôn ngữ hiển thị của các menu trình khởi chạy. Ngôn ngữ trong trò chơi nằm ở mục Ngôn ngữ trò chơi."},
+    {"launcher.settings.launcher", "Trình khởi chạy"},
+    {"launcher.home.start_over.desc", "Chọn lại các tệp trò chơi và dựng lại từ đầu."},
+    {"launcher.online.account", "Tài khoản Rustendo"},
     {"launcher.cpu_unsupported", "Bộ xử lý của máy tính này thiếu {} cần cho trò chơi: trò chơi chạy trên bộ xử lý 64-bit có SSE4.2 (Intel Core thế hệ 1, AMD FX trở lên)"},
     {"launcher.home.desktop", "Tạo lối tắt trên Desktop"},
     {"launcher.home.desktop.desc", "Lối tắt kèm biểu tượng trên Desktop và trong menu Start"},
@@ -3006,6 +3012,8 @@ const Entry kLauncherVi[] = {
     {"launcher.update.check", "Tìm phiên bản mới khi mở trình khởi chạy"},
     {"launcher.update.recomplauncher", "RecompLauncher giữ phiên bản này luôn mới nhất."},
     {"launcher.fullscreen", "Hiển thị trình khởi chạy ở chế độ toàn màn hình"},
+    {"launcher.quick_play", "Chơi nhanh"},
+    {"launcher.quick_play.desc", "Vào thẳng trò chơi mà không cần mở trình khởi chạy, trừ khi trò chơi cần chuẩn bị lại hoặc có phiên bản mới"},
     {"launcher.update.newer", "Đã có {}"},
     {"launcher.update.latest", "đây là phiên bản mới nhất"},
     {"launcher.rebuild.popup", "Trình khởi chạy đã được cập nhật. Bạn nên biên dịch lại các tệp bằng nút Biên dịch lại trò chơi: các phiên bản trình khởi chạy mới mang theo bản sửa lỗi cho trò chơi, và chúng chỉ có tác dụng sau khi biên dịch lại."},
@@ -3289,6 +3297,7 @@ const Entry kLauncherVi[] = {
     {"launcher.status.game_missing", "Chưa chọn thư mục nào. Bạn cũng có thể kéo thư mục vào thẻ này."},
     {"launcher.ok.game", "Animal Crossing: New Horizons {}"},
     {"launcher.game.addons", " · nội dung bổ sung: {}"},
+    {"launcher.err.game_version", "Phiên bản {}: Project Dodo yêu cầu bản cập nhật 3.0.3. Hãy cài bản cập nhật 3.0.3 trong trình giả lập, trích xuất lại ExeFS và RomFS (đã áp dụng bản cập nhật) rồi chuẩn bị thư mục trò chơi từ đó"},
     {"launcher.err.not_folder", "Đây không phải là một thư mục"},
     {"launcher.err.game_layout", "Thư mục này không có exefs/ và romfs/: hãy chọn thư mục chứa cả hai"},
     {"launcher.err.game_exefs", "Thiếu exefs/{} hoặc tệp đó không phải tệp thực thi của trò chơi"},
@@ -3354,6 +3363,8 @@ const Entry kLauncherVi[] = {
     {"launcher.prep.platform.this", "máy tính này"},
     {"launcher.prep.fps60", "60 FPS gốc (SpeedFix của tmouh)"},
     {"launcher.prep.fps60.desc", "Dựng mã trò chơi kèm biến thể 60 FPS; khi vào trò chơi, mục Cài đặt › Video › Tốc độ khung hình sẽ cho phép chọn 30 hoặc 60."},
+    {"launcher.prep.small_tex", "Giảm kích thước họa tiết"},
+    {"launcher.prep.small_tex.desc", "Lưu các họa tiết kích thước lớn của mô hình trong trò chơi ở mức một nửa chiều rộng và chiều cao: thư mục trò chơi gọn hơn và tốn ít bộ nhớ hơn cho điện thoại, độ chi tiết giảm nhẹ. Tệp bạn trích xuất không bị thay đổi. Mặc định tắt."},
     {"launcher.prep.how", "Project Dodo chỉ đọc ExeFS và RomFS do bạn tự trích xuất từ bản sao của mình: không bao giờ đọc tệp NSP, XCI hay NCA, không cần keys và không cung cấp tệp trò chơi. Để trích xuất, hãy cài bản cập nhật 3.0.3 vào trình giả lập, rồi: với Ryujinx, nhấp chuột phải vào game › Extract Data › ExeFS, rồi làm lại › RomFS; với yuzu hoặc Eden, nhấp chuột phải › Dump RomFS (Full), đồng thời bật Dump ExeFS trong cài đặt gỡ lỗi."},
     {"launcher.prep.start", "Chuẩn bị"},
     {"launcher.prep.why.tools", "Thiếu công cụ chuẩn bị"},
