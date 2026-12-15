@@ -45,6 +45,7 @@
 #include "mods.h"
 #include "platform.h"
 #include "saves.h"
+#include "time_shift.h"
 #include "users.h"
 #include "ui/amiibo_importer.h"
 #include "ui/i18n.h"
@@ -703,6 +704,11 @@ void page_game() {
     section("game.section.time");
     row("game.time_travel.sync", "game.time_travel.sync.desc", [&](float w) { toggle("game.time_travel_enabled", true, w); });
     if (!config_get_bool("game.time_travel_enabled", true)) {
+        // As on a Switch, the island notices: said before the controls that move its clock.
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme_shade(kThemeBell, 0.78f)), "%s", tr("game.time_travel.warning"));
+        ImGui::PopTextWrapPos();
+        ImGui::Dummy(ImVec2(0, 6 * g_scale));
         static int s_year = 2020, s_month = 1, s_day = 1, s_hour = 0, s_minute = 0;
         static uint64_t s_time_fields_gen = 0;
         const uint64_t gen = config_generation();
@@ -735,6 +741,35 @@ void page_game() {
             changed |= int_dropdown("minute", s_minute, 0, 59, "%02d", part);
             if (changed) store_custom_game_time(s_year, s_month, s_day, s_hour, s_minute);
         });
+        // Back or forward from the island's time now; applied live, as the date above (the clocks in time:u's shared
+        // memory are rewritten: game_clock.cpp). The pickers above follow (config_generation).
+        row("game.time_travel.shift", "game.time_travel.shift.desc", [&](float w) {
+            struct Step {
+                const char* unit;
+                const char* amount;
+                int64_t days, hours, minutes;
+            };
+            // Back on the first line, forward on the second.
+            static const Step kSteps[] = {{"game.time_travel.days", "-1", -1, 0, 0},
+                                          {"game.time_travel.hours", "-1", 0, -1, 0},
+                                          {"game.time_travel.minutes", "-10", 0, 0, -10},
+                                          {"game.time_travel.days", "+1", 1, 0, 0},
+                                          {"game.time_travel.hours", "+1", 0, 1, 0},
+                                          {"game.time_travel.minutes", "+10", 0, 0, 10}};
+            const float part = (w - gap * 2.0f) / 3.0f;
+            ImGui::BeginGroup();  // the second line under the first, in the control's column
+            for (int i = 0; i < 6; i++) {
+                const Step& st = kSteps[i];
+                if (i % 3) ImGui::SameLine(0, gap);
+                ImGui::PushID(i);
+                if (button(trf(st.unit, st.amount).c_str(), part)) {
+                    const int64_t real = game_clock_real_unix_seconds();
+                    game_clock_set_offset(shifted_time_offset(game_clock_unix_seconds() - real, real, st.days, st.hours, st.minutes));
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndGroup();
+        });
         row("game.clock_speed", "game.clock_speed.desc", [&](float w) {
             combo("game.clock_speed", "1",
                   {{"0", tr("game.clock_speed.stopped")}, {"1", tr("game.clock_speed.real")},
@@ -753,6 +788,10 @@ void page_game() {
             ImGui::PopTextWrapPos();
             ImGui::Dummy(ImVec2(0, 6 * g_scale));
         }
+        // Real-time sync on again: the island back on the computer's clock (store / apply_live: game_clock_apply_config).
+        row("game.time_travel.reset", "game.time_travel.reset.desc", [&](float w) {
+            if (button(tr("game.time_travel.reset.button"), w)) store("game.time_travel_enabled", "1");
+        });
     }
 }
 

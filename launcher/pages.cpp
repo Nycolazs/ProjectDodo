@@ -29,10 +29,12 @@
 #include <algorithm>
 #include <cctype>
 #include <cfloat>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <functional>
 #include <mutex>
 #include <set>
@@ -46,6 +48,7 @@
 #include "save_log.h"
 #include "save_profiles.h"
 #include "save_storage.h"
+#include "time_shift.h"
 
 #include "ui/i18n.h"
 #include "ui/theme.h"
@@ -4035,6 +4038,96 @@ Choices monitor_choices() {
     return out;
 }
 
+// ---- the island's clock: game.time_travel_* as the game keeps them (runtime/src/game_clock.cpp, time_shift.h) -----
+
+int64_t real_unix_seconds() {
+    return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+bool clock_synced() {  // config_get_bool("game.time_travel_enabled", true)
+    const std::string v = g_game_ini.get("game.time_travel_enabled");
+    return v.empty() || v == "1" || v == "on" || v == "true" || v == "yes";
+}
+
+// A stopped clock (game.clock_speed 0) is at its moment, game.clock_frozen_at, when it has one.
+bool clock_stopped() {
+    const std::string v = g_game_ini.get("game.clock_speed");
+    return !v.empty() && std::atoi(v.c_str()) <= 0 && !g_game_ini.get("game.clock_frozen_at").empty();
+}
+
+int64_t island_offset(int64_t real) {
+    const int64_t offset = nx::clamp_time_offset(nx::parse_clock_seconds(g_game_ini.get("game.time_travel_offset"), 0), real);
+    if (!clock_stopped()) return offset;
+    return nx::clamp_time_offset(nx::parse_clock_seconds(g_game_ini.get("game.clock_frozen_at"), real + offset) - real, real);
+}
+
+void island_shift(int64_t days, int64_t hours, int64_t minutes) {
+    const int64_t real = real_unix_seconds();
+    const int64_t offset = nx::shifted_time_offset(island_offset(real), real, days, hours, minutes);
+    g_game_ini.set("game.time_travel_offset", std::to_string(offset));
+    if (clock_stopped()) g_game_ini.set("game.clock_frozen_at", std::to_string(real + offset));
+    if (!g_game_ini.save()) toast(tr("launcher.settings.save_failed"));
+}
+
+// As on the game's screen (F1 > Game > Time), which also changes it while the game runs: real-time sync, and with it
+// off the island's time now, moved back or forward by days, hours or minutes, and back to real time.
+void time_rows() {
+    section_line(tr("game.section.time"));
+    bool sync = clock_synced();
+    if (on_off_row(tr("game.time_travel.sync"), tr("game.time_travel.sync.desc"), &sync)) {
+        // Leaving sync starts at the computer's clock (as the game's screen); no stopped moment from before comes back.
+        g_game_ini.set("game.time_travel_enabled", sync ? "1" : "0");
+        g_game_ini.set("game.time_travel_offset", "0");
+        if (!g_game_ini.get("game.clock_frozen_at").empty()) g_game_ini.set("game.clock_frozen_at", "");
+        if (!g_game_ini.save()) toast(tr("launcher.settings.save_failed"));
+    }
+    if (sync) return;
+    note_line(tr("game.time_travel.warning"), kOrange);
+    struct Step {
+        const char* label;
+        const char* unit;
+        int amount;
+        int64_t days, hours, minutes;
+    };
+    static const Step kSteps[] = {{"game.time_travel.unit_days", "game.time_travel.days", 1, 1, 0, 0},
+                                  {"game.time_travel.unit_hours", "game.time_travel.hours", 1, 0, 1, 0},
+                                  {"game.time_travel.unit_minutes", "game.time_travel.minutes", 10, 0, 0, 10}};
+    for (const Step& st : kSteps) {
+        setting_line(tr(st.label), tr("game.time_travel.shift.desc"), [&](float w, float, bool) {
+            const float gap = S(8), bw = (w - gap) / 2;
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            bool focus = false;
+            for (int sign : {-1, 1}) {
+                ImGui::SetCursorScreenPos(ImVec2(sign < 0 ? p.x : p.x + bw + gap, p.y));
+                const std::string text = trf(st.unit, (sign < 0 ? "-" : "+") + std::to_string(st.amount));
+                if (button(text.c_str(), kWhite, true, bw)) island_shift(sign * st.days, sign * st.hours, sign * st.minutes);
+                focus |= nav_focused();
+            }
+            return focus;
+        });
+    }
+    {
+        const int64_t real = real_unix_seconds();
+        const time_t t = time_t(real + island_offset(real));
+        std::tm tm{};
+#if defined(_WIN32)
+        localtime_s(&tm, &t);
+#else
+        localtime_r(&t, &tm);
+#endif
+        char when[64];
+        std::snprintf(when, sizeof when, "%04d-%02d-%02d %02d:%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
+                      tm.tm_hour, tm.tm_min);
+        note_line(trf("game.time_travel.island_now", when).c_str(), kLeafDeep);
+    }
+    if (button_row(tr("game.time_travel.reset"), tr("game.time_travel.reset.desc"), tr("game.time_travel.reset.button"))) {
+        g_game_ini.set("game.time_travel_enabled", "1");
+        g_game_ini.set("game.time_travel_offset", "0");
+        if (!g_game_ini.get("game.clock_frozen_at").empty()) g_game_ini.set("game.clock_frozen_at", "");
+        if (!g_game_ini.save()) toast(tr("launcher.settings.save_failed"));
+    }
+}
+
 void page_settings() {
     section_line(tr("launcher.home.settings"));
     note_line(tr("launcher.settings.text"));
@@ -4072,6 +4165,7 @@ void page_settings() {
         g_game_ini.set("video.precompile_shaders", precompile ? "1" : "0");
         if (!g_game_ini.save()) toast(tr("launcher.settings.save_failed"));
     }
+    time_rows();
     // The launcher's own: new releases looked for at each start (launcher.ini), and the version in use.
     section_line(tr("launcher.settings.launcher"));
     Ini& li = settings();

@@ -11,6 +11,7 @@
 #include "config.h"
 #include "rustendo.h"
 #include "platform.h"
+#include "time_shift.h"
 
 namespace nx {
 
@@ -83,6 +84,7 @@ void game_clock_save() {
 }
 
 void game_clock_set_offset(int64_t offset) {
+    offset = clamp_time_offset(offset, game_clock_real_unix_seconds());  // inside the Switch's years (time_shift.h)
     {
         std::lock_guard lk(g_mu);
         g_offset.store(offset, std::memory_order_relaxed);
@@ -119,16 +121,18 @@ void game_clock_apply_config() {
     note_offset();  // time gained before this reload: into config.ini, so it is read back below
     int64_t offset = 0;
     int speed = 1;
+    // Read whole and kept inside the Switch's years (time_shift.h): a value edited by hand can't overflow the clock.
+    const int64_t real_now = game_clock_real_unix_seconds();
     if (s_override) {
-        offset = std::strtoll(s_override, nullptr, 10);
+        offset = clamp_time_offset(parse_clock_seconds(s_override, 0), real_now);
     } else if (!config_get_bool("game.time_travel_enabled", true)) {
-        offset = config_get_int64("game.time_travel_offset", 0);
+        offset = clamp_time_offset(parse_clock_seconds(config_get("game.time_travel_offset"), 0), real_now);
         speed = std::clamp(config_get_int("game.clock_speed", 1), 0, 60);
     }
     if (speed == 0) {  // stopped: at the moment kept from before (a restart), else where the island is now
         const std::string at = config_get("game.clock_frozen_at");
         const int64_t real = game_clock_real_unix_seconds();
-        g_frozen.store(at.empty() ? real + offset : std::strtoll(at.c_str(), nullptr, 10));
+        g_frozen.store(clamp_island_time(at.empty() ? real + offset : parse_clock_seconds(at, real + offset)));
         offset = g_frozen.load() - real;
         config_set("game.clock_frozen_at", std::to_string(g_frozen.load()));
     } else if (!s_override && !config_get("game.clock_frozen_at").empty()) {

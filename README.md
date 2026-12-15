@@ -523,7 +523,7 @@ Japanese, Korean, Simplified Chinese, Traditional Chinese and Vietnamese.
 
 | Page | Options |
 |---|---|
-| Game | Game language (automatic from the system, the game's 14 languages, Brazilian Portuguese and Vietnamese fan translations); menu language; jump over rivers |
+| Game | Game language (automatic from the system, the game's 14 languages, Brazilian Portuguese and Vietnamese fan translations); menu language; jump over rivers; time (real-time sync, or a custom date and time moved by days, hours or minutes, clock speed, back to real time) |
 | Video | Quality preset (quality, balanced, low), windowed / fullscreen, monitor (computers), window size, game mode (1080p TV mode or 720p handheld mode), internal resolution (360p to 2160p/4K, or the window's), upscaling (bilinear or FSR 1, with sharpness), anti-aliasing (FXAA, supersampling), anisotropic filtering, shadows (on, low at half resolution, or off for slower computers and phones; applied live), aspect ratio (16:9, automatic from the window, 16:10, 4:3, 21:9, 32:9, phone ratios; applied live), frame rate, frame generation (built-in, or lsfg-vk if installed), GPU (automatic, dedicated, integrated), prepare shaders at startup |
 | Audio | Master volume, environmental reverb, mute when the window is in the background |
 | Controls | Connected controller, confirm/cancel layout, button icons, vibration, Party Play, stick dead zone, keyboard remapping |
@@ -538,7 +538,7 @@ restart are marked on the screen. Environment variables set on the command line 
 | `game.language` | `auto`, `en-US`, `en-GB`, `es`, `es-419`, `fr`, `fr-CA`, `de`, `it`, `nl`, `ru`, `ja`, `ko`, `zh-CN`, `zh-TW`, `pt-BR` | `NX_LANGUAGE` |
 | `game.mods` | Comma-separated mod names | `NX_MODS` |
 | `game.time_travel_enabled` | `0`, `1` (real-time sync with the computer) | |
-| `game.time_travel_offset` | Seconds added to the host clock when sync is off | `NX_TIME_OFFSET` |
+| `game.time_travel_offset` | Seconds added to the host clock when sync is off (kept within 2000-2060) | `NX_TIME_OFFSET` |
 | `ui.language` | `auto` or a menu language code | |
 | `video.preset` | `custom`, `quality`, `balanced`, `low` (see below) | |
 | `video.fullscreen` | `0`, `1` | `NX_FULLSCREEN` |
