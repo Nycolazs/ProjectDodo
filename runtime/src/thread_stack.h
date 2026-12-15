@@ -29,7 +29,7 @@ inline size_t thread_stack_bytes(const std::string& setting) {
     if (!setting.empty()) {
         char* end = nullptr;
         const unsigned long long v = std::strtoull(setting.c_str(), &end, 10);
-        if (end != setting.c_str() && *end == '\0' && setting[0] != '-') {
+        if (setting[0] >= '0' && setting[0] <= '9' && *end == '\0') {  // strtoull would take " -4096" as huge
             kib = v < kThreadStackMinKiB ? kThreadStackMinKiB : v > kThreadStackMaxKiB ? kThreadStackMaxKiB : size_t(v);
         }
     }

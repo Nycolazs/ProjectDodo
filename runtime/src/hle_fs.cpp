@@ -551,6 +551,7 @@ FILE* temp_file() {
     return std::tmpfile();
 #else
 #if defined(__ANDROID__)
+    errno = ENOENT;  // no TMPDIR: don't log an older errno
     if (const char* dir = std::getenv("TMPDIR"))
         if (FILE* f = temp_file_in(dir)) return f;
 #else
@@ -559,12 +560,14 @@ FILE* temp_file() {
     const int why = errno;
     const std::string dir = plat::data_root() + "/tmp";
     FILE* f = temp_file_in(dir);
+    const int failed = errno;  // the log below may change errno; OpenFile reports it
     static bool told = false;  // under g_fs, as OpenFile is
     if (!told) {
         told = true;
         log("fs: no system temporary file (errno %d): the virtual files are served through temporary files in %s%s",
             why, dir.c_str(), f ? "" : ", which fails too");
     }
+    errno = failed;
     return f;
 #endif
 }

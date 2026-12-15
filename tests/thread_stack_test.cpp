@@ -15,7 +15,7 @@ int main() {
     const size_t def = nx::kThreadStackDefaultKiB << 10;
     CHECK(nx::kThreadStackDefaultKiB == EXPECT_DEFAULT_KIB);
     CHECK(thread_stack_bytes("") == def);
-    for (const char* bad : {"abc", "2048k", "12 MiB", "-4096", "", " "}) CHECK(thread_stack_bytes(bad) == def);
+    for (const char* bad : {"abc", "2048k", "12 MiB", "-4096", " -4096", " 2048", "+2048", "", " "}) CHECK(thread_stack_bytes(bad) == def);
     CHECK(thread_stack_bytes("2048") == 2048u << 10);
     CHECK(thread_stack_bytes("4096") == 4096u << 10);
     CHECK(thread_stack_bytes("1") == nx::kThreadStackMinKiB << 10);
