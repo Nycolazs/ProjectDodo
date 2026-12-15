@@ -32,6 +32,7 @@
 #include "mods.h"
 #include "nookkit.h"
 #include "platform.h"
+#include "temp_file.h"
 #include "types/fs.h"
 #include "users.h"
 
@@ -541,21 +542,30 @@ void note_lost_file(const fs::path& p) {  // with g_fs held
         "same extracted files (a RomFS prepared in place: extract it again), what is right is kept", rel.c_str());
 }
 
-// A temporary file, deleted when closed. Android: in $TMPDIR (platform_android.cpp sets the app's own folder); bionic's
-// tmpfile() there can ignore it and try only /tmp and /data/local/tmp, which an app can't write (ENOENT on a phone).
+// A temporary file, deleted when closed: the virtual files are served through one (OpenFile). Windows: tmpfile().
+// Android: in $TMPDIR (platform_android.cpp sets the app's own folder); bionic's tmpfile() there can ignore it and try
+// only /tmp and /data/local/tmp, which an app can't write (ENOENT on a phone: the first island trip never finished
+// loading). Elsewhere tmpfile() first. When those fail (a console has no writable /tmp), <data root>/tmp, made here.
 FILE* temp_file() {
-#if defined(__ANDROID__)
-    const char* dir = std::getenv("TMPDIR");
-    if (!dir) return nullptr;
-    std::string path = std::string(dir) + "/virtual.XXXXXX";
-    int fd = mkstemp(path.data());
-    if (fd < 0) return nullptr;
-    unlink(path.c_str());
-    FILE* f = fdopen(fd, "w+b");
-    if (!f) close(fd);
-    return f;
-#else
+#if defined(_WIN32)
     return std::tmpfile();
+#else
+#if defined(__ANDROID__)
+    if (const char* dir = std::getenv("TMPDIR"))
+        if (FILE* f = temp_file_in(dir)) return f;
+#else
+    if (FILE* f = std::tmpfile()) return f;
+#endif
+    const int why = errno;
+    const std::string dir = plat::data_root() + "/tmp";
+    FILE* f = temp_file_in(dir);
+    static bool told = false;  // under g_fs, as OpenFile is
+    if (!told) {
+        told = true;
+        log("fs: no system temporary file (errno %d): the virtual files are served through temporary files in %s%s",
+            why, dir.c_str(), f ? "" : ", which fails too");
+    }
+    return f;
 #endif
 }
 
