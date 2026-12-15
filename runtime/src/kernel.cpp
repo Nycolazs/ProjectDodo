@@ -20,6 +20,7 @@
 
 #include "kernel_state.h"
 #include "platform.h"
+#include "thread_stack.h"
 #include "types/svc.h"
 
 namespace nx {
@@ -497,6 +498,18 @@ static std::shared_ptr<KThread> new_thread(uint64_t entry, uint64_t arg, uint64_
     return t;
 }
 
+// The host stack of a guest thread: the build's default or the setting thread_stack_kib (thread_stack.h), said once.
+static size_t guest_thread_stack() {
+    static const size_t bytes = [] {
+        const std::string set = plat::setting("thread_stack_kib");
+        const size_t b = thread_stack_bytes(set);
+        log("threads: host stack %zu KiB per guest thread (%s)", b >> 10,
+            set.empty() ? "the build's default" : "setting thread_stack_kib");
+        return b;
+    }();
+    return bytes;
+}
+
 uint32_t create_main_thread(uint64_t stack_size) {
     uint64_t stack = kernel_alloc(stack_size);
     vm_set(stack, stack_size, kMemStack, 3);
@@ -575,7 +588,13 @@ static void svc_impl(CPU& c, uint32_t imm, uint64_t pc) {
                 break;
             }
             t->started = true;
-            plat::start_thread(thread_main, t.get(), 64ull << 20);  // host stack: recompiled calls nest deeply
+            // The game is told it started even when the host could not make the thread: nn::os's StartThread aborts
+            // the process on any error from svcStartThread (it returns nothing to its caller), and the guest's thread
+            // creation can't be told "out of resources" from here (svcCreateThread is where that is reported, and the
+            // host thread is made only now). Said in the log, so that a hang it causes later has its reason there.
+            if (!plat::start_thread(thread_main, t.get(), guest_thread_stack()))  // recompiled calls nest deeply
+                log("threads: guest thread %llx (handle %x, entry %s) will never run: whatever waits for it hangs",
+                    (unsigned long long)t->id, t->handle, describe(t->entry).c_str());
             break;
         }
         case 0x0A: {  // ExitThread
