@@ -133,6 +133,13 @@ int main() {
     CHECK(applied(dir, "[game]\nriver_jump = 1\n", "NX_RIVER_JUMP") == "1");
     CHECK(config_needs_restart("game.river_jump"));
 
+    // The display the window opens on (video.monitor, display_pick.cpp): read once, when the window is made; kept as
+    // written (trimmed), a colon in the display's name too.
+    CHECK(config_needs_restart("video.monitor") && !config_needs_restart("video.fullscreen"));
+    put(ini, "[video]\nmonitor = 2:LG: 27GL850 \n");
+    config_load();
+    CHECK(config_get("video.monitor") == "2:LG: 27GL850");
+
     // Vietnamese: the Dutch slot with the translation's files, and only with its language. Dutch players get neither,
     // also when the translation is installed or listed in game.mods.
     CHECK(applied(dir, "[game]\nlanguage = vi\n", "NX_LANGUAGE") == "nl" && now("NX_MODS") == "vi");

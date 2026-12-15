@@ -40,6 +40,7 @@
 #include "bug_report.h"
 #include "config.h"
 #include "touch_layout.h"
+#include "display_choice.h"
 #include "game_clock.h"
 #include "mods.h"
 #include "platform.h"
@@ -1183,6 +1184,24 @@ void page_online() {
     if (s.players > 0) ImGui::TextUnformatted(trf("online.players", std::to_string(s.players)).c_str());
 }
 
+#if !defined(__ANDROID__)
+// video.monitor's choices: Automatic, then the displays connected now by number and name (display_choice.h). A saved
+// display that is not connected stays in the list, marked, so the setting shows what it holds: the game opens where
+// the system puts it until that display is back.
+Choices monitor_choices() {
+    Choices out = {{"auto", tr("common.auto")}};
+    std::vector<std::string> names;
+    for (const auto& d : plat::displays()) names.push_back(d.second);
+    for (const DisplayEntry& d : display_entries(names, config_get("video.monitor", "auto"))) {
+        const std::string n = std::to_string(d.number);
+        out.push_back({d.value, !d.connected ? trf("video.monitor.missing", d.name.empty() ? n : d.name)
+                                : d.name.empty() ? trf("video.monitor.display", n)
+                                                 : n + ": " + d.name});
+    }
+    return out;
+}
+#endif
+
 void page_video() {
     // Essential settings stay visible. The Advanced toggle (session-only) reveals fine-tuning rows below.
     section("video.section.screen");
@@ -1190,6 +1209,7 @@ void page_video() {
     row("video.display", nullptr, [&](float w) {
         combo("video.fullscreen", "0", {{"0", tr("video.display.windowed")}, {"1", tr("video.display.fullscreen")}}, w);
     });
+    row("video.monitor", "video.monitor.desc", [&](float w) { combo("video.monitor", "auto", monitor_choices(), w); });
     if (config_get("video.fullscreen", "0") != "1")
         row("video.window_size", nullptr, [&](float w) {
             combo("video.window", "auto",

@@ -142,6 +142,14 @@ void* create_window() {
             g_held_back = !headless();  // shown with the first picture (picture_shown): the launcher's stays till then
             g_held_x = rx, g_held_y = ry;
         }
+        // The display chosen in the settings (video.monitor): the window centered there, unless the launcher's window
+        // it takes the place of is on it already. Full screen then covers that display.
+        if (const SDL_DisplayID d = nx::plat::chosen_display()) {
+            SDL_Rect b{};
+            const bool there = x != int(SDL_WINDOWPOS_CENTERED) && SDL_GetDisplayBounds(d, &b) &&
+                               x + w / 2 >= b.x && x + w / 2 < b.x + b.w && y + h / 2 >= b.y && y + h / 2 < b.y + b.h;
+            if (!there) x = y = g_held_x = g_held_y = int(SDL_WINDOWPOS_CENTERED_DISPLAY(d));
+        }
         SDL_PropertiesID props = SDL_CreateProperties();
         const std::string title = nx_game_window_title(nx::game::kInfo.title);
         SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, title.c_str());
@@ -839,6 +847,10 @@ void sdl_main_loop() {
                 break;
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
                 g_pixel_w = uint32_t(e.window.data1), g_pixel_h = uint32_t(e.window.data2);
+                break;
+            case SDL_EVENT_DISPLAY_ADDED:
+            case SDL_EVENT_DISPLAY_REMOVED:
+                nx::plat::refresh_displays();  // the settings' Monitor list (display_pick.cpp)
                 break;
             case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
             case SDL_EVENT_WINDOW_MOVED:

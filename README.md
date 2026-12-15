@@ -524,7 +524,7 @@ Japanese, Korean, Simplified Chinese, Traditional Chinese and Vietnamese.
 | Page | Options |
 |---|---|
 | Game | Game language (automatic from the system, the game's 14 languages, Brazilian Portuguese and Vietnamese fan translations); menu language; jump over rivers |
-| Video | Quality preset (quality, balanced, low), windowed / fullscreen, window size, game mode (1080p TV mode or 720p handheld mode), internal resolution (360p to 2160p/4K, or the window's), upscaling (bilinear or FSR 1, with sharpness), anti-aliasing (FXAA, supersampling), anisotropic filtering, shadows (on, low at half resolution, or off for slower computers and phones; applied live), aspect ratio (16:9, automatic from the window, 16:10, 4:3, 21:9, 32:9, phone ratios; applied live), frame rate, frame generation (built-in, or lsfg-vk if installed), GPU (automatic, dedicated, integrated), prepare shaders at startup |
+| Video | Quality preset (quality, balanced, low), windowed / fullscreen, monitor (computers), window size, game mode (1080p TV mode or 720p handheld mode), internal resolution (360p to 2160p/4K, or the window's), upscaling (bilinear or FSR 1, with sharpness), anti-aliasing (FXAA, supersampling), anisotropic filtering, shadows (on, low at half resolution, or off for slower computers and phones; applied live), aspect ratio (16:9, automatic from the window, 16:10, 4:3, 21:9, 32:9, phone ratios; applied live), frame rate, frame generation (built-in, or lsfg-vk if installed), GPU (automatic, dedicated, integrated), prepare shaders at startup |
 | Audio | Master volume, environmental reverb, mute when the window is in the background |
 | Controls | Connected controller, confirm/cancel layout, button icons, vibration, Party Play, stick dead zone, keyboard remapping |
 | Saves | Open the save folder, back up now, import, export, saves found on this computer, restore backups |
@@ -542,6 +542,7 @@ restart are marked on the screen. Environment variables set on the command line 
 | `ui.language` | `auto` or a menu language code | |
 | `video.preset` | `custom`, `quality`, `balanced`, `low` (see below) | |
 | `video.fullscreen` | `0`, `1` | `NX_FULLSCREEN` |
+| `video.monitor` | `auto`, or `N:name` (the N-th display and its name; a display not connected counts as `auto`) | `NX_MONITOR` |
 | `video.show_fps` | `0`, `1` | `NX_SHOW_FPS` |
 | `video.window` | `auto` or `WxH` | `NX_RESOLUTION` |
 | `video.mode` | `docked`, `handheld` | `NX_HANDHELD` |

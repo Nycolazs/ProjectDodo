@@ -264,9 +264,11 @@ void* create_window() {
         int w = 1280, h = 720;
         std::string r = setting("resolution");
         if (!r.empty()) std::sscanf(r.c_str(), "%dx%d", &w, &h);
-        g_window = SDL_CreateWindow(nx_game_window_title(nx::game::kInfo.title).c_str(), w, h,
-                                    SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_VULKAN |
-                                        (headless() ? SDL_WINDOW_HIDDEN : 0));
+        // On the display chosen in the settings (video.monitor), else where the system puts it; full screen below
+        // then covers that display.
+        g_window = nx::plat::create_window_on_chosen_display(
+            nx_game_window_title(nx::game::kInfo.title).c_str(), w, h,
+            SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_VULKAN | (headless() ? SDL_WINDOW_HIDDEN : 0));
         if (!g_window) {
             log_line(SDL_GetError());
             return;
@@ -985,6 +987,10 @@ int main(int argc, char** argv) {
             case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
             case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED:
                 update_refresh_hz();
+                break;
+            case SDL_EVENT_DISPLAY_ADDED:
+            case SDL_EVENT_DISPLAY_REMOVED:
+                nx::plat::refresh_displays();  // the settings' Monitor list (display_pick.cpp)
                 break;
             case SDL_EVENT_KEY_DOWN:
                 if ((e.key.scancode == SDL_SCANCODE_F11 ||

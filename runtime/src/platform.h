@@ -34,6 +34,13 @@ struct SDL_Window;
 namespace nx::plat {
 
 void set_window_icon(SDL_Window* window);  // app_icon.cpp (computers)
+// display_pick.cpp (computers): the connected displays (SDL's ids and names, in SDL's order), as last read on the main
+// thread by refresh_displays (any thread); the one video.monitor chooses (0: automatic, also when it is not connected)
+// and a new window centered on it (SDL_CreateWindow's flags): main thread.
+void refresh_displays();
+std::vector<std::pair<uint32_t, std::string>> displays();
+uint32_t chosen_display();
+SDL_Window* create_window_on_chosen_display(const char* title, int w, int h, uint64_t flags);
 
 // A plain exclusive lock for locks taken thousands of times a frame. On Windows std::mutex goes through msvcp140's
 // _Mtx_lock, a call into the DLL with two GetCurrentThreadId and owner bookkeeping around the SRW lock it holds: ~2%

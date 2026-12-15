@@ -40,6 +40,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 
+#include "display_choice.h"
 #include "mod_manager.h"
 #include "save_lock.h"
 #include "save_log.h"
@@ -4012,6 +4013,28 @@ void setting_row(const char* label, const char* desc, const char* key, const cha
     ImGui::PopID();
 }
 
+// video.monitor (display_choice.h): Automatic, then the displays connected now by number and name; a saved one that is
+// not connected stays in the list, marked (the game opens where the system puts it until it is back).
+Choices monitor_choices() {
+    Choices out = {{"auto", tr("common.auto")}};
+    std::vector<std::string> names;
+    int n = 0;
+    if (SDL_DisplayID* ids = SDL_GetDisplays(&n)) {
+        for (int i = 0; i < n; i++) {
+            const char* name = SDL_GetDisplayName(ids[i]);
+            names.push_back(name ? name : "");
+        }
+        SDL_free(ids);
+    }
+    for (const nx::DisplayEntry& d : nx::display_entries(names, g_game_ini.get("video.monitor", "auto"))) {
+        const std::string num = std::to_string(d.number);
+        out.push_back({d.value, !d.connected ? trf("video.monitor.missing", d.name.empty() ? num : d.name)
+                                : d.name.empty() ? trf("video.monitor.display", num)
+                                                 : num + ": " + d.name});
+    }
+    return out;
+}
+
 void page_settings() {
     section_line(tr("launcher.home.settings"));
     note_line(tr("launcher.settings.text"));
@@ -4029,6 +4052,7 @@ void page_settings() {
         note_line(tr("launcher.settings.vi_missing"), rgb(190, 120, 20));
     setting_row("video.display", nullptr, "video.fullscreen", "0",
                 {{"0", tr("video.display.windowed")}, {"1", tr("video.display.fullscreen")}});
+    setting_row("video.monitor", "video.monitor.desc", "video.monitor", "auto", monitor_choices());
     setting_row("video.window_size", nullptr, "video.window", "auto",
                 {{"auto", tr("common.auto")}, {"1280x720", "1280 × 720"}, {"1600x900", "1600 × 900"},
                  {"1920x1080", "1920 × 1080"}, {"2560x1440", "2560 × 1440"}, {"3840x2160", "3840 × 2160"}});

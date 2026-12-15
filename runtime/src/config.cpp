@@ -522,7 +522,8 @@ void config_set(const std::string& key, const std::string& value) {
 bool config_needs_restart(const std::string& key) {
     for (const Mapping& m : kMappings)
         if (key == m.key) return m.restart;
-    return key == "game.mods" || key == "video.gpu_driver" || key == "video.preset";
+    // video.monitor: the display the window is made on (display_pick.cpp), read once.
+    return key == "game.mods" || key == "video.gpu_driver" || key == "video.preset" || key == "video.monitor";
 }
 
 }  // namespace nx
