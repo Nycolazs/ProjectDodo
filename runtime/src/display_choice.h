@@ -7,6 +7,7 @@
 // A display that is no longer there is Automatic again, without touching the setting: it comes back with the screen.
 #pragma once
 
+#include <algorithm>
 #include <charconv>
 #include <string>
 #include <string_view>
@@ -56,6 +57,18 @@ inline int resolve_display(const DisplayChoice& c, const std::vector<std::string
     for (size_t i = 0; i < names.size(); i++)
         if (display_name_trim(names[i]) == c.name) return int(i);
     return -1;
+}
+
+// A window's size (in the display's coordinates) made to fit the display's usable area, without its taskbar or menu
+// bar, keeping its shape and leaving room for the system's frame and title bar, so a window centered there has them on
+// the screen. An area SDL could not tell (0 or less) leaves it as it is.
+inline void fit_window_size(int& w, int& h, int usable_w, int usable_h) {
+    constexpr int kFrameW = 16, kFrameH = 64;
+    if (usable_w <= 0 || usable_h <= 0 || w <= 0 || h <= 0) return;
+    const int room_w = std::max(usable_w - kFrameW, 160), room_h = std::max(usable_h - kFrameH, 90);
+    if (w <= room_w && h <= room_h) return;
+    const double s = std::min(double(room_w) / w, double(room_h) / h);
+    w = std::max(1, int(w * s)), h = std::max(1, int(h * s));
 }
 
 // The settings' list after Automatic: the displays connected now (number from 1, name), then the saved one when it is

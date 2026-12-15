@@ -35,6 +35,7 @@
 
 #include "brand.h"
 #include "config.h"
+#include "display_choice.h"
 #include "pad_choice.h"
 #include "mouse_hide.h"
 #include "pad_keys.h"
@@ -148,7 +149,12 @@ void* create_window() {
             SDL_Rect b{};
             const bool there = x != int(SDL_WINDOWPOS_CENTERED) && SDL_GetDisplayBounds(d, &b) &&
                                x + w / 2 >= b.x && x + w / 2 < b.x + b.w && y + h / 2 >= b.y && y + h / 2 < b.y + b.h;
-            if (!there) x = y = g_held_x = g_held_y = int(SDL_WINDOWPOS_CENTERED_DISPLAY(d));
+            if (!there) {
+                x = y = g_held_x = g_held_y = int(SDL_WINDOWPOS_CENTERED_DISPLAY(d));
+                // The launcher's size may not fit there: its title bar would be off the screen.
+                SDL_Rect u{};
+                if (SDL_GetDisplayUsableBounds(d, &u)) nx::fit_window_size(w, h, u.w, u.h);
+            }
         }
         SDL_PropertiesID props = SDL_CreateProperties();
         const std::string title = nx_game_window_title(nx::game::kInfo.title);

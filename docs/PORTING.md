@@ -51,10 +51,10 @@ platform defines those functions in its own files:
 
 Some of what `platform.h` declares is already implemented in shared files that only do real work on some systems:
 `perf_hint.cpp`, `thermal.cpp` (Android's performance hints and thermal governor; nothing elsewhere),
-`frame_stats.cpp`, `write_watch.cpp`, `touch_layout.cpp`, `input_script.cpp`, `app_icon.cpp` (computers). Start a
-new platform from the closest existing file (`platform_linux.cpp` is the shortest complete one) and let the linker
-tell you what is still missing. Functions behind `#if defined(__ANDROID__)` or `#if defined(_WIN32)` in `platform.h`
-are only for those systems.
+`frame_stats.cpp`, `write_watch.cpp`, `touch_layout.cpp`, `input_script.cpp`, `app_icon.cpp` and `display_pick.cpp`
+(computers: the window's icon, and the display it opens on). Start a new platform from the closest existing file
+(`platform_linux.cpp` is the shortest complete one) and let the linker tell you what is still missing. Functions
+behind `#if defined(__ANDROID__)` or `#if defined(_WIN32)` in `platform.h` are only for those systems.
 
 The file's header comment should say, as the existing ones do, what the platform uses for each part (memory,
 threads, window, input, audio, crash handler), where its data lives and how its settings are read.

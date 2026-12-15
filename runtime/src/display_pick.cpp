@@ -64,6 +64,8 @@ uint32_t chosen_display() {
 
 SDL_Window* create_window_on_chosen_display(const char* title, int w, int h, uint64_t flags) {
     const SDL_DisplayID d = chosen_display();
+    SDL_Rect u{};
+    if (d && SDL_GetDisplayUsableBounds(d, &u)) fit_window_size(w, h, u.w, u.h);  // its title bar on that screen
     // SDL_CreateWindow's own position when none is given: SDL_WINDOWPOS_UNDEFINED.
     const int pos = d ? int(SDL_WINDOWPOS_CENTERED_DISPLAY(d)) : int(SDL_WINDOWPOS_UNDEFINED);
     SDL_PropertiesID props = SDL_CreateProperties();

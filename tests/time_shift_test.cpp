@@ -64,12 +64,35 @@ void shifting() {
     EXPECT(kNow + shifted_time_offset(0, kNow, kMin, kMin, kMin) == kIslandTimeMin);
 }
 
+void day_ranges() {
+    EXPECT(month_days(2024, 2) == 29 && month_days(2023, 2) == 28 && month_days(2000, 2) == 29 && month_days(2100, 2) == 28);
+    EXPECT(month_days(2026, 4) == 30 && month_days(2026, 12) == 31);
+    EXPECT(island_day_range(2000, 1) == std::make_pair(2, 31));   // 2000-01-01 is outside kIslandTimeMin
+    EXPECT(island_day_range(2000, 2) == std::make_pair(1, 29));
+    EXPECT(island_day_range(2060, 12) == std::make_pair(1, 30));  // 2060-12-31 is outside kIslandTimeMax
+    EXPECT(island_day_range(2060, 11) == std::make_pair(1, 30));
+    EXPECT(island_day_range(2026, 2) == std::make_pair(1, 28));
+    // The pickers' ends are the clamp's: whole UTC days.
+    EXPECT(kIslandTimeMin % 86400 == 0 && (kIslandTimeMax + 1) % 86400 == 0);
+}
+
+// The faster clock's tick (game_clock.cpp's speed ticker): 59 s gained a second at 60x, held at the last moment.
+void ticking() {
+    int64_t offset = kIslandTimeMax - kNow - 30;
+    for (int i = 0; i < 5; i++) offset = clamp_time_offset(offset + 59, kNow);
+    EXPECT(kNow + offset == kIslandTimeMax);
+    offset = clamp_time_offset(offset + 59, kNow + 1);  // a second later in real time: still the last moment
+    EXPECT(kNow + 1 + offset == kIslandTimeMax);
+}
+
 }  // namespace
 
 int main() {
     parsing();
     clamping();
     shifting();
+    day_ranges();
+    ticking();
     if (!g_failed) std::printf("time_shift_test: ok\n");
     return g_failed != 0;
 }

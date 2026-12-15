@@ -4069,10 +4069,33 @@ void island_shift(int64_t days, int64_t hours, int64_t minutes) {
     if (!g_game_ini.save()) toast(tr("launcher.settings.save_failed"));
 }
 
-// As on the game's screen (F1 > Game > Time), which also changes it while the game runs: real-time sync, and with it
-// off the island's time now, moved back or forward by days, hours or minutes, and back to real time.
+// A game running from this folder (its saves' lock held, as a Discord join checks): it keeps its clock in memory and
+// writes it back to config.ini, over a change made here. Looked at once a second, not every frame.
+bool game_running() {
+    static double s_next = 0;
+    static bool s_running = false;
+    if (const double now = ImGui::GetTime(); now >= s_next) {
+        s_next = now + 1.0;
+        nx::SaveLock lock;
+        s_running = lock.take(g_build.data, false, 0) == nx::SaveLock::Result::Busy;
+    }
+    return s_running;
+}
+
+// As on the game's screen (F1 > Game > Time): real-time sync, and with it off the island's time now, moved back or
+// forward by days, hours or minutes, and back to real time. While the game runs only its own screen changes the time
+// (the two don't follow each other): shown, not changeable, here.
+void time_controls();
 void time_rows() {
     section_line(tr("game.section.time"));
+    const bool running = game_running();
+    if (running) note_line(tr("game.time_travel.game_running"), kOrange);
+    ImGui::BeginDisabled(running);
+    time_controls();
+    ImGui::EndDisabled();
+}
+
+void time_controls() {
     bool sync = clock_synced();
     if (on_off_row(tr("game.time_travel.sync"), tr("game.time_travel.sync.desc"), &sync)) {
         // Leaving sync starts at the computer's clock (as the game's screen); no stopped moment from before comes back.

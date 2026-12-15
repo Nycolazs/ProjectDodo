@@ -610,17 +610,6 @@ std::tm local_tm_from_unix(int64_t t) {
     return tm;
 }
 
-int days_in_month(int year, int month) {
-    static const int kDays[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-    month = std::clamp(month, 1, 12);
-    int d = kDays[month - 1];
-    if (month == 2) {
-        const bool leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
-        if (leap) d = 29;
-    }
-    return d;
-}
-
 // A dropdown of the numbers lo..hi, not tied to config.ini (the time-travel pickers). `fmt` shows each one.
 // Registered like the other controls: d-pad moves between them, A opens the list, left/right on a keyboard changes it.
 bool int_dropdown(const char* id, int& value, int lo, int hi, const char* fmt, float width) {
@@ -724,13 +713,17 @@ void page_game() {
         const float gap = 8.0f * g_scale;
         row("game.time_travel.date", nullptr, [&](float w) {
             const float part = (w - gap * 2.0f) / 3.0f;
-            bool changed = int_dropdown("day", s_day, 1, days_in_month(s_year, s_month), "%02d", part);
+            // Only the days the island can have (time_shift.h): one picked is not moved to another.
+            const auto [first, last] = island_day_range(s_year, s_month);
+            bool changed = int_dropdown("day", s_day, first, last, "%02d", part);
             ImGui::SameLine(0, gap);
             changed |= int_dropdown("month", s_month, 1, 12, "%02d", part);
             ImGui::SameLine(0, gap);
-            changed |= int_dropdown("year", s_year, 2000, 2060, "%d", part);
+            changed |= int_dropdown("year", s_year, kIslandYearMin, kIslandYearMax, "%d", part);
             if (changed) {
-                s_day = std::min(s_day, days_in_month(s_year, s_month));  // 31 March -> February: its last day
+                // 31 March -> February: its last day; January 2000 from its 2nd
+                const auto [lo, hi] = island_day_range(s_year, s_month);
+                s_day = std::clamp(s_day, lo, hi);
                 store_custom_game_time(s_year, s_month, s_day, s_hour, s_minute);
             }
         });

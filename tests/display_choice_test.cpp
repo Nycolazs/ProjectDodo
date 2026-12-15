@@ -3,6 +3,7 @@
 //   c++ -std=c++20 -Iruntime/src tests/display_choice_test.cpp
 // or through CMake (-DNX_TESTS=ON, ctest). Exit code 0: every case passed.
 #include <cstdio>
+#include <cstdlib>
 
 #include "display_choice.h"
 
@@ -90,6 +91,25 @@ void entries() {
     EXPECT(pick(e[0].value, {""}) == 0);
 }
 
+// A window moved to another display fits its usable area, its shape kept, with room for the frame and title bar.
+void fitting() {
+    int w = 1280, h = 720;
+    fit_window_size(w, h, 1920, 1040);  // fits already
+    EXPECT(w == 1280 && h == 720);
+    w = 2560, h = 1440;
+    fit_window_size(w, h, 1366, 728);  // a laptop under its taskbar
+    EXPECT(w <= 1366 - 16 && h <= 728 - 64 && h > 0 && std::abs(w * 9 - h * 16) <= 16);
+    w = 1920, h = 1080;
+    fit_window_size(w, h, 1920, 1080);  // the same size: the title bar still needs room
+    EXPECT(h <= 1080 - 64 && w < 1920);
+    w = 1280, h = 720;
+    fit_window_size(w, h, 0, 0);  // unknown area: left alone
+    EXPECT(w == 1280 && h == 720);
+    w = 1280, h = 720;
+    fit_window_size(w, h, 20, 20);  // absurdly small: still a window
+    EXPECT(w >= 1 && h >= 1 && w <= 1280 && h <= 720);
+}
+
 }  // namespace
 
 int main() {
@@ -97,6 +117,7 @@ int main() {
     values();
     resolving();
     entries();
+    fitting();
     if (!g_failed) std::printf("display_choice_test: ok\n");
     return g_failed != 0;
 }

@@ -63,7 +63,10 @@ void speed_ticker() {
                 }
                 g_dirty = true;
             } else if (k != 1 && !online) {
-                g_offset.fetch_add(k - 1, std::memory_order_relaxed);
+                // Held at the Switch's last day (time_shift.h): past it the island would jump back at the next reload.
+                g_offset.store(clamp_time_offset(g_offset.load(std::memory_order_relaxed) + (k - 1),
+                                                 game_clock_real_unix_seconds()),
+                               std::memory_order_relaxed);
                 g_dirty = true;
                 nx_time_refresh_shared_clocks();
             }
