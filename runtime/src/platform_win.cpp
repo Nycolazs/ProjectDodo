@@ -69,10 +69,18 @@ static DWORD WINAPI thread_entry(void* p) {
     return 0;
 }
 
-void start_thread(ThreadFn fn, void* arg, size_t stack_size) {
-    HANDLE h = CreateThread(nullptr, stack_size, thread_entry, new ThreadStart{fn, arg},
-                            STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
-    if (h) CloseHandle(h);
+bool start_thread(ThreadFn fn, void* arg, size_t stack_size) {
+    auto* start = new ThreadStart{fn, arg};
+    HANDLE h = CreateThread(nullptr, stack_size, thread_entry, start, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+    if (!h) {
+        const DWORD err = GetLastError();
+        delete start;
+        nx::log("threads: no host thread (CreateThread: error %lu) with a %zu KiB stack", (unsigned long)err,
+                stack_size >> 10);
+        return false;
+    }
+    CloseHandle(h);
+    return true;
 }
 
 void exit_thread() { ExitThread(0); }

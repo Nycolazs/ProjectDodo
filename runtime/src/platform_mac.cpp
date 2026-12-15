@@ -183,14 +183,22 @@ static void* thread_entry(void* p) {
     return nullptr;
 }
 
-void start_thread(ThreadFn fn, void* arg, size_t stack_size) {
+bool start_thread(ThreadFn fn, void* arg, size_t stack_size) {
     pthread_attr_t a;
     pthread_attr_init(&a);
     pthread_attr_setstacksize(&a, (stack_size + 0x3FFF) & ~size_t(0x3FFF));
     pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
     pthread_t t;
-    pthread_create(&t, &a, thread_entry, new ThreadStart{fn, arg});
+    auto* start = new ThreadStart{fn, arg};
+    const int err = pthread_create(&t, &a, thread_entry, start);
     pthread_attr_destroy(&a);
+    if (err != 0) {
+        delete start;
+        nx::log("threads: no host thread (pthread_create: errno %d, %s) with a %zu KiB stack", err, std::strerror(err),
+                stack_size >> 10);
+        return false;
+    }
+    return true;
 }
 
 void exit_thread() { pthread_exit(nullptr); }

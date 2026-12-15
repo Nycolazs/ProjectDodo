@@ -69,7 +69,9 @@ void decommit(uint64_t addr, uint64_t size);
 
 // ---- threads and time ----
 using ThreadFn = void (*)(void*);
-void start_thread(ThreadFn fn, void* arg, size_t stack_size);
+// A detached host thread with at least stack_size bytes of stack. false when the host could not make it (logged, with
+// the error and the stack asked for): fn never runs.
+bool start_thread(ThreadFn fn, void* arg, size_t stack_size);
 [[noreturn]] void exit_thread();
 [[noreturn]] void exit_process(int code);
 void sleep_ns(int64_t ns);

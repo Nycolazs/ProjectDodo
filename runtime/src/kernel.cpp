@@ -588,7 +588,13 @@ static void svc_impl(CPU& c, uint32_t imm, uint64_t pc) {
                 break;
             }
             t->started = true;
-            plat::start_thread(thread_main, t.get(), guest_thread_stack());  // recompiled calls nest deeply
+            // The game is told it started even when the host could not make the thread: nn::os's StartThread aborts
+            // the process on any error from svcStartThread (it returns nothing to its caller), and the guest's thread
+            // creation can't be told "out of resources" from here (svcCreateThread is where that is reported, and the
+            // host thread is made only now). Said in the log, so that a hang it causes later has its reason there.
+            if (!plat::start_thread(thread_main, t.get(), guest_thread_stack()))  // recompiled calls nest deeply
+                log("threads: guest thread %llx (handle %x, entry %s) will never run: whatever waits for it hangs",
+                    (unsigned long long)t->id, t->handle, describe(t->entry).c_str());
             break;
         }
         case 0x0A: {  // ExitThread

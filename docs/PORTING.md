@@ -88,9 +88,11 @@ of these ranges.
 
 `start_thread(fn, arg, stack_size)` starts a detached host thread with at least `stack_size` bytes of stack;
 `exit_thread`, `exit_process`, `sleep_ns`, `yield`, `set_thread_name`, `current_thread_id`, `monotonic_ns` and
-`thread_cpu_ns` go with it. `start_thread` has no way to report a failure: if the host cannot create the thread,
-log why and end the process (`nx::fatal`). A thread that silently never starts looks like a hang much later, in
-whatever guest thread waits for it.
+`thread_cpu_ns` go with it. When the host cannot make the thread, `start_thread` logs the error and the stack size
+asked for and returns false (`threads: no host thread (...) with a <n> KiB stack`). For a guest thread the kernel
+then logs which one will never run, and the game carries on: nn::os ends the process on any error from
+`svcStartThread`, so there is no error the game could be given there. A thread that never starts looks like a hang
+much later, in whatever guest thread waits for it; that log line is its reason.
 
 Every guest thread runs on its own host thread, and the recompiled code nests calls as deeply as the game does, on
 the **host** stack. Two sizes matter:
@@ -286,7 +288,7 @@ What helps:
   memory the console gives games in bulk, and leave the small pool to the host.
 - Size the guest thread stacks for the platform (`NX_DEFAULT_THREAD_STACK_KIB`, above), and test the smallest value
   that plays the whole opening and an island trip with `NX_THREAD_STACK_KIB`.
-- Make `start_thread` fail loudly (log and `fatal`) instead of returning with no thread.
+- Look for `threads: no host thread` in the log: each one is a guest thread the host could not make.
 - Log the free memory of each pool with the memory guard, so the next freeze says how much was left.
 
 ### An overflow heap must free into the heap that owns the pointer
