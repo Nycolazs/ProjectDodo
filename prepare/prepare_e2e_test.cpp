@@ -33,6 +33,7 @@
 #include "gamelib.h"
 #include "nso.h"
 #include "prepare.h"
+#include "romfs_pak.h"
 #include "test_inputs.h"
 
 using namespace nx::prepare;
@@ -294,6 +295,99 @@ static void check_folder(const fs::path& in, const fs::path& out, bool in_place,
     CHECK(!fs::exists(out / "gen"));
 }
 
+// A game folder with only its romfs.pak (the extracted RomFS gone, as the launcher allows), from `prepared` (a folder
+// prepared for 3.0.3): the shaders and their program lists made from the pack (#150).
+static void pak_only(const fs::path& work, const fs::path& prepared, const fs::path& tool) {
+    // its RomFS: the test's, and files the shader tool reads (or not) where the game has them
+    const fs::path romfs = work / "in" / "pak_only" / "romfs", old = work / "out_pak_only", seen = work / "seen.txt";
+    fs::remove_all(romfs.parent_path());
+    make_romfs(romfs);
+    write_file(romfs / "Model" / "Fish.Nin_NX_NVN.zs", pattern(900, 21));           // read: a model
+    write_file(romfs / "Model" / "deep" / "Not.Nin_NX_NVN.zs", pattern(30, 22));    // not: below Model/
+    write_file(romfs / "Swkbd" / "shader" / "kbd_Nx.arc.szs", pattern(300, 23));    // read
+    write_file(romfs / "Swkbd" / "shader" / "other.szs", pattern(31, 24));          // not
+    write_file(romfs / "Layout" / "deep" / "Menu.Nin_NX_NVN.szs", pattern(1500000, 25));  // read: Layout/ whole
+    std::string want;  // as the fake tool says what it was given
+    for (const auto& [path, size] : tree(romfs))
+        if (path.rfind("Shader/", 0) == 0 || path.rfind("Effect/", 0) == 0 || path.rfind("System/", 0) == 0 ||
+            path.rfind("Layout/", 0) == 0 || path == "Model/Fish.Nin_NX_NVN.zs" || path == "Swkbd/shader/kbd_Nx.arc.szs")
+            want += path + "\t" + std::to_string(size) + "\n";
+    auto as_012 = [&](bool shaders) {  // the folder as 0.12.x left it: shaders and no program lists, or no shaders
+        fs::remove_all(old);
+        fs::copy(prepared, old, fs::copy_options::recursive);
+        CHECK(nx::prepare::write_romfs_pak(s(romfs), s(old / "romfs.pak")).ok);
+        CHECK(!fs::exists(old / "romfs") && fs::is_regular_file(old / "spirv.pak"));
+        fs::remove(old / "spirv" / "programs.tsv");
+        fs::remove(old / "spirv" / "compute.tsv");
+        if (!shaders) fs::remove(old / "spirv.pak"), fs::remove(old / "spirv" / "summary.txt");
+        fs::remove(seen);
+    };
+    const prep::Options o = base_options(old, old, tool);  // as the launcher runs it: the game folder, --out the same
+    set_env("NX_FAKE_SHADER_SEEN", s(seen).c_str());
+
+    std::puts("a game folder of 0.12 with only its romfs.pak: its shaders kept, their program lists made from the pack");
+    as_012(true);
+    const std::string spirv_pak = text(old / "spirv.pak");
+    Run r = run_prep(o);
+    CHECK(r.last.rc == 0 && fs::exists(old / ".import" / "complete"));
+    for (const char* said : {"the RomFS is the game folder's romfs.pak, packed before: kept as it is",
+                             "the shaders were converted before the shader tool listed their programs",
+                             "copied out for the shader tool",
+                             "shaders: converted before, kept; their program lists made (1 vertex+fragment programs)",
+                             "spirv.pak: written before, kept", "done: "})
+        CHECK(r.log.find(said) != std::string::npos);
+    CHECK(r.log.find("(in place)") == std::string::npos && r.log.find("shaders: 2 converted") == std::string::npos);
+    CHECK(text(old / "spirv.pak") == spirv_pak && text(seen) == want);
+    CHECK(first_line(old / "spirv" / "programs.tsv") == "vertex\tfragment" && fs::exists(old / "spirv" / "compute.tsv"));
+    CHECK(!fs::exists(old / ".import" / "shaders_romfs") && !fs::exists(old / ".import" / "shaders_extracted"));
+    r = run_prep(o);  // then all kept, nothing copied out again
+    CHECK(r.last.rc == 0 && r.log.find("shaders: converted before, kept\n") != std::string::npos &&
+          r.log.find("copied out") == std::string::npos);
+
+    std::puts("a game folder with only its romfs.pak and no shaders: converted from the pack");
+    as_012(false);
+    r = run_prep(o);
+    CHECK(r.last.rc == 0 && fs::exists(old / ".import" / "complete"));
+    CHECK(r.log.find("shaders: 2 converted") != std::string::npos && r.log.find("spirv.pak: 2 shaders") != std::string::npos);
+    CHECK(text(seen) == want && spirv_keys(old / "spirv.pak").count("fedcba9876543210"));
+    CHECK(!fs::exists(old / ".import" / "shaders_romfs") && fs::exists(old / "spirv" / "programs.tsv"));
+    // and in place (acnh_prepare GAME --in-place)
+    as_012(false);
+    prep::Options own = base_options(old, {}, tool);
+    own.out.clear(), own.in_place = true;
+    r = run_prep(own);
+    CHECK(r.last.rc == 0 && r.log.find("shaders: 2 converted") != std::string::npos && text(seen) == want);
+
+    std::puts("the shader tool failing on the pack's files: the lists left out (the shaders kept), or the stage failed");
+    write_file(romfs / "Shader" / "fake_fail", pattern(10, 26));
+    as_012(true);
+    r = run_prep(o);
+    CHECK(r.last.rc == 0 && r.log.find("their program lists were not made (the shader tool failed (3") != std::string::npos);
+    CHECK(text(old / "spirv.pak") == spirv_pak && !fs::exists(old / "spirv" / "programs.tsv"));
+    CHECK(!fs::exists(old / ".import" / "shaders_romfs"));
+    as_012(false);
+    r = run_prep(o);
+    CHECK(r.last.rc == 1 && r.last.error.find("the shader tool failed (3") != std::string::npos);
+    CHECK(!fs::exists(old / ".import" / "shaders_romfs") && !fs::exists(old / ".import" / "complete"));
+    fs::remove(romfs / "Shader" / "fake_fail");
+
+    std::puts("a romfs.pak cut short: refused with what to do when the shaders must be converted, else kept");
+    as_012(false);
+    fs::resize_file(old / "romfs.pak", fs::file_size(old / "romfs.pak") - 1000);
+    r = run_prep(o);
+    CHECK(r.last.rc == 2 && r.last.error.find("lies past its end") != std::string::npos &&
+          r.last.error.find("pick the folder that holds exefs/ and romfs/") != std::string::npos);
+    as_012(true);
+    fs::resize_file(old / "romfs.pak", fs::file_size(old / "romfs.pak") - 1000);
+    r = run_prep(o);
+    CHECK(r.last.rc == 0 && r.log.find("the shaders are kept without them") != std::string::npos);
+    CHECK(text(old / "spirv.pak") == spirv_pak);
+
+    set_env("NX_FAKE_SHADER_SEEN", nullptr);
+    fs::remove_all(old);
+    fs::remove_all(romfs.parent_path());
+}
+
 static int base(const fs::path& src, const fs::path& work, const fs::path& cli, const fs::path& tool) {
     (void)src;
     const fs::path in = work / "in" / "ACNH", hhp = work / "in" / "Happy Home Paradise";
@@ -419,6 +513,7 @@ static int base(const fs::path& src, const fs::path& work, const fs::path& cli, 
     r = run_prep(own);  // of this version: the folder prepared again from it
     CHECK(r.last.rc == 0 && r.log.find("shaders: converted before, kept") != std::string::npos);
     check_folder(in, out1, false, 1000, hhp);
+    pak_only(work, out1, tool);
 
     std::puts("cancel while the shader tool runs");
     set_env("NX_FAKE_SHADER_SLEEP", "30");

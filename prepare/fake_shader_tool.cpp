@@ -2,15 +2,19 @@
 // Shaders stage gives the real one and writes what the real one leaves, with no game in it:
 //   fake_shader_tool --prepare <romfs dir> <main.bin> --out <work dir> --spirv <dir> --jobs N --no-val
 // writes <dir>/0123456789abcdef.spv and fedcba9876543210.spv (a SPIR-V header each), results.tsv, summary.txt,
-// programs.tsv and compute.tsv.
+// programs.tsv and compute.tsv;
+//   fake_shader_tool --extract <romfs dir> <main.bin> --out <work dir> --jobs N
+// writes <work dir>/programs.tsv and compute.tsv (the program lists alone, as the real one's extraction does).
 // NX_FAKE_SHADER_SLEEP=<seconds>: takes that long, a line every 100 ms (the cancel test). A RomFS holding
-// Shader/fake_fail: fails (exit 3).
+// Shader/fake_fail: fails (exit 3). NX_FAKE_SHADER_SEEN=<file>: the RomFS's files written there ("<path>\t<size>", '/'
+// separated, sorted), to tell what it was given.
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <string>
 #include <thread>
 
@@ -22,17 +26,36 @@ static int bad(const char* why) {
 }
 
 int main(int argc, char** argv) {
-    if (argc != 11 || std::strcmp(argv[1], "--prepare") != 0 || std::strcmp(argv[4], "--out") != 0 ||
-        std::strcmp(argv[6], "--spirv") != 0 || std::strcmp(argv[8], "--jobs") != 0 || std::atoi(argv[9]) < 1 ||
-        std::strcmp(argv[10], "--no-val") != 0)
-        return bad("usage: --prepare <romfs> <main.bin> --out <dir> --spirv <dir> --jobs N --no-val");
-    const fs::path romfs = argv[2], main_bin = argv[3], work = argv[5], spirv = argv[7];
+    const bool extract = argc == 8 && std::strcmp(argv[1], "--extract") == 0;
+    if (extract ? std::strcmp(argv[4], "--out") != 0 || std::strcmp(argv[6], "--jobs") != 0 || std::atoi(argv[7]) < 1
+                : argc != 11 || std::strcmp(argv[1], "--prepare") != 0 || std::strcmp(argv[4], "--out") != 0 ||
+                      std::strcmp(argv[6], "--spirv") != 0 || std::strcmp(argv[8], "--jobs") != 0 ||
+                      std::atoi(argv[9]) < 1 || std::strcmp(argv[10], "--no-val") != 0)
+        return bad("usage: --prepare <romfs> <main.bin> --out <dir> --spirv <dir> --jobs N --no-val, "
+                   "or --extract <romfs> <main.bin> --out <dir> --jobs N");
+    const fs::path romfs = argv[2], main_bin = argv[3], work = argv[5], spirv = extract ? fs::path() : fs::path(argv[7]);
     std::error_code ec;
     if (!fs::is_directory(romfs / "Shader", ec)) return bad("the RomFS has no Shader folder");
     if (!fs::is_regular_file(main_bin, ec) || fs::file_size(main_bin, ec) == 0) return bad("no main.bin");
     if (fs::exists(romfs / "Shader" / "fake_fail", ec)) {
         std::puts("Shader/fake_fail: failing as asked");
         return 3;
+    }
+    if (const char* seen = std::getenv("NX_FAKE_SHADER_SEEN"); seen && *seen) {
+        std::set<std::string> files;
+        for (fs::recursive_directory_iterator it(romfs, ec), end; !ec && it != end; it.increment(ec))
+            if (it->is_regular_file())
+                files.insert(it->path().lexically_relative(romfs).generic_string() + "\t" +
+                             std::to_string(it->file_size()));
+        std::ofstream f(seen, std::ios::binary);
+        for (const std::string& x : files) f << x << "\n";
+    }
+    if (extract) {
+        fs::create_directories(work, ec);
+        std::ofstream(work / "programs.tsv") << "vertex\tfragment\n0123456789abcdef\tfedcba9876543210\n";
+        std::ofstream(work / "compute.tsv") << "compute\tlocal_x\tlocal_y\tlocal_z\tshared_size\n";
+        std::puts("programs: 1 vertex+fragment pairs");
+        return 0;
     }
     fs::create_directories(work, ec);
     fs::create_directories(spirv, ec);

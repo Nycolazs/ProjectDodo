@@ -62,4 +62,15 @@ struct RomfsPakTransform {
 PakResult write_romfs_pak(RomfsPakLayout& l, const std::string& out_path, const PakOptions& opt = {},
                           const RomfsPakTransform* transform = nullptr);
 
+// A pack's index as hle_fs.cpp reads it (`source` left empty, `size` the pack's file size); false, and why, when the
+// file is no pack, its index is cut short, a file of it lies past its end, or a path could leave the folder it is
+// unpacked into (absolute, "..", "\", ":", an empty part).
+bool read_romfs_pak_index(const std::string& pak_path, RomfsPakLayout& out, std::string& error);
+
+// The files `want` picks (by their path in the pack) copied out of the pack into `dir`, as the RomFS's folders held
+// them (the shader tool reads the RomFS's files from a folder: prepare.cpp). Streamed, never held whole in memory;
+// `files` and `bytes` of the result are what was copied. The progress is of those bytes.
+PakResult unpack_romfs_pak(const std::string& pak_path, const std::string& dir,
+                           const std::function<bool(const std::string&)>& want, const PakOptions& opt = {});
+
 }  // namespace nx::prepare

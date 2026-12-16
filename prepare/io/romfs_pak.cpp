@@ -2,7 +2,9 @@
 #include "romfs_pak.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <condition_variable>
+#include <cstring>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -247,6 +249,112 @@ PakResult write_romfs_pak(RomfsPakLayout& l, const std::string& out_path, const 
     r.ok = true;
     r.files = l.files.size();
     r.bytes = l.size;
+    return r;
+}
+
+namespace {
+
+bool seek_to(FILE* f, uint64_t at) {
+#ifdef _WIN32
+    return _fseeki64(f, int64_t(at), SEEK_SET) == 0;
+#else
+    return fseeko(f, off_t(at), SEEK_SET) == 0;
+#endif
+}
+
+// A path of the pack that stays inside the folder it is unpacked into, on every platform.
+bool safe_path(const std::string& p) {
+    if (p.empty() || p.front() == '/' || p.find_first_of("\\:") != std::string::npos) return false;
+    for (size_t at = 0; at <= p.size();) {
+        const size_t end = std::min(p.find('/', at), p.size());
+        const std::string part = p.substr(at, end - at);
+        if (part.empty() || part == "." || part == "..") return false;
+        at = end + 1;
+    }
+    return true;
+}
+
+}  // namespace
+
+bool read_romfs_pak_index(const std::string& pak_path, RomfsPakLayout& out, std::string& error) {
+    out = {};
+    std::error_code ec;
+    const uint64_t file_size = fs::file_size(u8(pak_path), ec);
+    if (ec) return error = pak_path + ": " + ec.message(), false;
+    FILE* f = detail::open_file(u8(pak_path), "rb");
+    if (!f) return error = "cannot open " + pak_path + ": " + std::strerror(errno), false;
+    std::unique_ptr<FILE, int (*)(FILE*)> hold(f, std::fclose);
+    std::setvbuf(f, nullptr, _IOFBF, 1 << 16);
+    uint8_t h[12];
+    if (std::fread(h, 1, 12, f) != 12 || std::memcmp(h, "NXRP\x01\0\0\0", 8) != 0)
+        return error = pak_path + ": not a romfs.pak", false;
+    const uint32_t count = detail::rd32(h + 8);
+    uint64_t at = 12;
+    out.files.reserve(std::min<uint32_t>(count, 1u << 20));
+    for (uint32_t i = 0; i < count; i++) {
+        uint8_t len[2], tail[16];
+        if (std::fread(len, 1, 2, f) != 2) return error = pak_path + ": its index is cut short", false;
+        RomfsPakEntry e;
+        e.path.resize(size_t(len[0] | len[1] << 8));
+        if (std::fread(e.path.data(), 1, e.path.size(), f) != e.path.size() || std::fread(tail, 1, 16, f) != 16)
+            return error = pak_path + ": its index is cut short", false;
+        e.offset = detail::rd64(tail), e.size = detail::rd64(tail + 8);
+        at += 2 + e.path.size() + 16;
+        if (!safe_path(e.path)) return error = pak_path + ": a file of it has a path no folder can hold: " + e.path, false;
+        if (e.offset > file_size || e.size > file_size - e.offset)
+            return error = pak_path + ": " + e.path + " lies past its end (is it cut short?)", false;
+        out.files.push_back(std::move(e));
+    }
+    for (const RomfsPakEntry& e : out.files)
+        if (e.offset < at) return error = pak_path + ": " + e.path + " lies inside its index", false;
+    out.header_size = at;
+    out.size = file_size;
+    return true;
+}
+
+PakResult unpack_romfs_pak(const std::string& pak_path, const std::string& dir,
+                           const std::function<bool(const std::string&)>& want, const PakOptions& opt) {
+    PakResult r;
+    RomfsPakLayout l;
+    if (!read_romfs_pak_index(pak_path, l, r.error)) return r;
+    std::vector<const RomfsPakEntry*> pick;
+    uint64_t total = 0;
+    for (const RomfsPakEntry& e : l.files)
+        if (want(e.path)) pick.push_back(&e), total += e.size;
+    std::sort(pick.begin(), pick.end(), [](auto* a, auto* b) { return a->offset < b->offset; });  // read in order
+    FILE* in = detail::open_file(u8(pak_path), "rb");
+    if (!in) return r.error = "cannot open " + pak_path + ": " + std::strerror(errno), r;
+    std::unique_ptr<FILE, int (*)(FILE*)> hold(in, std::fclose);
+    detail::ProgressPacer pace(opt, pick.size(), total);
+    std::vector<uint8_t> buf(1 << 20);
+    uint64_t done = 0, bytes = 0;
+    const fs::path root = u8(dir);
+    for (const RomfsPakEntry* e : pick) {
+        if (opt.cancel && opt.cancel->load()) return r.cancelled = true, r;
+        const fs::path to = root / u8(e->path);
+        std::error_code ec;
+        fs::create_directories(to.parent_path(), ec);
+        if (ec) return r.error = "cannot make " + str(to.parent_path()) + ": " + ec.message(), r;
+        FILE* o = detail::open_file(to, "wb");
+        if (!o) return r.error = "cannot create " + str(to) + ": " + std::strerror(errno), r;
+        std::unique_ptr<FILE, int (*)(FILE*)> hold_out(o, std::fclose);
+        if (!seek_to(in, e->offset)) return r.error = "cannot read " + pak_path + ": " + std::strerror(errno), r;
+        for (uint64_t left = e->size; left;) {
+            if (opt.cancel && opt.cancel->load(std::memory_order_relaxed)) return r.cancelled = true, r;
+            const size_t n = left < buf.size() ? size_t(left) : buf.size();
+            if (std::fread(buf.data(), 1, n, in) != n) return r.error = "cannot read " + pak_path + " (" + e->path + ")", r;
+            if (std::fwrite(buf.data(), 1, n, o) != n)
+                return r.error = "cannot write " + str(to) + ": " + std::strerror(errno), r;
+            left -= n;
+            pace.update(done, bytes += n);
+        }
+        if (std::fclose(hold_out.release()) != 0) return r.error = "cannot write " + str(to) + ": " + std::strerror(errno), r;
+        pace.update(++done, bytes);
+    }
+    pace.update(done, bytes, true);
+    r.ok = true;
+    r.files = done;
+    r.bytes = bytes;
     return r;
 }
 

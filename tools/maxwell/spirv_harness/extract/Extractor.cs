@@ -20,6 +20,9 @@ namespace SpirvHarness.Extract
 
         // ---- the driver (extract_shaders.py) -------------------------------------------------------------------
 
+        // The RomFS's files read here and in Models() (without --full, as the preparation runs it) are the ones
+        // prepare/prepare.cpp shader_input() copies out of a game folder's romfs.pak for this tool: a folder or file
+        // read here that it does not pick must be added there.
         public static int Run(string romfs, string mainBin, string o, int jobs, bool full)
         {
             if (!Directory.Exists(romfs))

@@ -286,6 +286,21 @@ void hooks_for(const std::string& build_id, std::string& text, std::string& repo
     }
 }
 
+// Whether the shader tool reads this file of the RomFS (a path of romfs.pak): Shader/, Effect/, System/ and Layout/
+// whole, Swkbd/shader/*_Nx.arc.szs and the models' Model/*.Nin_NX_NVN.zs (the folders and files
+// tools/maxwell/spirv_harness/extract/Extractor.cs Run() and Models() open). What a game folder with only its romfs.pak
+// copies out of it for the tool.
+bool shader_input(const std::string& p) {
+    auto under = [&](const char* dir) { return p.rfind(dir, 0) == 0; };
+    auto in_with = [&](const char* dir, const char* tail) {  // a file right in `dir` whose name ends with `tail`
+        const size_t d = std::strlen(dir), t = std::strlen(tail);
+        return under(dir) && p.size() > d + t && p.find('/', d) == std::string::npos &&
+               p.compare(p.size() - t, t, tail) == 0;
+    };
+    return under("Shader/") || under("Effect/") || under("System/") || under("Layout/") ||
+           in_with("Swkbd/shader/", "_Nx.arc.szs") || in_with("Model/", ".Nin_NX_NVN.zs");
+}
+
 // ---- the worker -------------------------------------------------------------------------------------------------
 
 class Runner {
@@ -452,10 +467,15 @@ private:
                    (str(romfs.filename()) != "romfs" && str(romfs.parent_path()) == str(out_)
                         ? " (rename its folder to romfs)" : "") +
                    ". Prepare the game folder somewhere else instead: the RomFS is then packed into its romfs.pak");
-        if (here && !o_.in_place) log("the RomFS is in the game folder already: used where it is (in place)");
+        if (here && !o_.in_place)
+            log(romfs_pak_ ? "the RomFS is the game folder's romfs.pak, packed before: kept as it is"
+                           : "the RomFS is in the game folder already: used where it is (in place)");
         in_place_ = here;
         if (here && o_.smaller_textures)
-            log("smaller textures: not in place (the RomFS's own files are never changed): its textures stay as they are");
+            log(romfs_pak_ ? "smaller textures: romfs.pak is kept as it was packed (to pack it again with them, pick "
+                             "the extracted RomFS)"
+                           : "smaller textures: not in place (the RomFS's own files are never changed): its textures "
+                             "stay as they are");
         if (romfs_pak_ && !here)
             refuse(r_.romfs.path + " is the romfs.pak of another game folder: pick the extracted RomFS folder instead");
         // the folder's own romfs.pak as the RomFS: only one packed for this main (a change of version cut short leaves
@@ -503,32 +523,66 @@ private:
             if (o_.zig.empty()) refuse("the toolchain (zig) that compiles the game's code is missing");
             if (std::string why = gl::check_toolchain(o_.zig, o_.zig_lib); !why.empty()) refuse(why);
         }
-        // The shaders depend on the RomFS and on main (the tool extracts from analysis/main.bin too): kept only when
-        // converted for this main, and with the program lists the pipeline builder reads (a folder converted before
-        // the tool wrote them is converted again).
-        const bool converted = (fs::exists(out_ / "spirv" / "summary.txt", ec) || is_spirv_pak(out_ / "spirv.pak")) &&
-                               fs::exists(out_ / "spirv" / "programs.tsv", ec) &&
-                               fs::exists(out_ / "spirv" / "compute.tsv", ec);
+        // The shaders depend on the RomFS and on main (the tool extracts from analysis/main.bin too): kept when
+        // converted for this main. The program lists the pipeline builder reads (spirv/programs.tsv, compute.tsv) came
+        // with the tool of 0.13.0, whose translation is the one before: a folder converted for this main before them
+        // keeps its shaders and gets the lists alone.
+        const bool converted = fs::exists(out_ / "spirv" / "summary.txt", ec) || is_spirv_pak(out_ / "spirv.pak");
+        const bool lists = fs::exists(out_ / "spirv" / "programs.tsv", ec) && fs::exists(out_ / "spirv" / "compute.tsv", ec);
         const std::string shaders_for = converted ? made_for("shaders") : "";
-        shaders_done_ = converted && shaders_for == build_id_;
-        if (!shaders_done_) {
-            if (o_.shader_tool.empty() || !fs::is_regular_file(u8(o_.shader_tool), ec))
-                refuse("the shader tool (spirv_harness) is missing" +
-                       (o_.shader_tool.empty() ? std::string() : ": " + o_.shader_tool));
-            if (romfs_pak_)
-                refuse("the shaders are converted from the extracted RomFS: pick its folder (this game folder has "
-                       "only romfs.pak, and no shaders converted for this version)");
-        }
-        if (converted && !shaders_done_)
+        shaders_done_ = converted && lists && shaders_for == build_id_;
+        shader_lists_only_ = converted && !lists && shaders_for == build_id_;
+        if (!shaders_done_ && (o_.shader_tool.empty() || !fs::is_regular_file(u8(o_.shader_tool), ec)))
+            refuse("the shader tool (spirv_harness) is missing" +
+                   (o_.shader_tool.empty() ? std::string() : ": " + o_.shader_tool));
+        if (shader_lists_only_)
+            log("the shaders were converted before the shader tool listed their programs (Project Dodo 0.12): kept, "
+                "and the lists made");
+        else if (converted && !shaders_done_)
             log("the shaders were converted for " +
                 (shaders_for.empty() ? std::string("a preparation that did not end")
                                      : "another version of the game (" + shaders_for + ")") +
                 ": converted again");
-        const uint64_t need = space_needed(r_, targets_.size(), in_place_, !shaders_done_, compile).need;
+        // A game folder with only its romfs.pak (the launcher says the extracted RomFS can go once it is prepared):
+        // the files the tool reads are copied out of the pack for it, and deleted once it is done (shaders()).
+        if (!shaders_done_ && romfs_pak_) {
+            np::RomfsPakLayout l;
+            std::string why;
+            size_t n = 0, in_shader = 0;  // files for the tool, of them in Shader/
+            if (np::read_romfs_pak_index(r_.romfs.path, l, why))
+                for (const np::RomfsPakEntry& f : l.files)
+                    if (shader_input(f.path))
+                        n++, in_shader += f.path.rfind("Shader/", 0) == 0, shader_input_bytes_ += f.size;
+            if (in_shader == 0) {
+                if (why.empty()) why = "it holds no file of the game's Shader folder";
+                shader_input_bytes_ = 0;
+                if (!shader_lists_only_)
+                    refuse("this game folder has no shaders converted for this version, and its romfs.pak cannot give "
+                           "the shader tool the game's shaders (" + why + "). Prepare the game folder from the game's "
+                           "extracted files instead: pick the folder that holds exefs/ and romfs/ (dump the game "
+                           "again from the Switch if you no longer have them)");
+                // the game plays without the lists: the pipeline builder then builds the pipelines played before
+                log("the shaders' program lists cannot be made from romfs.pak (" + why + "): the shaders are kept "
+                    "without them");
+                shader_lists_only_ = false, shaders_done_ = true;
+            } else {
+                log("the shader tool reads the RomFS from romfs.pak: " + std::to_string(n) + " files (" +
+                    np::detail::human_size(shader_input_bytes_) + ") copied out of it for the tool, deleted after");
+            }
+        }
+        uint64_t need = space_needed(r_, targets_.size(), in_place_, !shaders_done_, compile).need + shader_input_bytes_;
         uint64_t have_already = 0;
-        if (fs::is_regular_file(out_ / "romfs.pak", ec)) have_already += fs::file_size(out_ / "romfs.pak", ec);
+        // a romfs.pak packed again takes the old one's place (one that is the RomFS is kept: not in what is needed)
+        if (!in_place_ && fs::is_regular_file(out_ / "romfs.pak", ec)) have_already += fs::file_size(out_ / "romfs.pak", ec);
         const fs::space_info sp = fs::space(out_, ec);
-        if (!ec && sp.available != uintmax_t(-1) && sp.available + have_already < need)
+        const bool known = !ec && sp.available != uintmax_t(-1);
+        if (known && shader_lists_only_ && sp.available + have_already < need) {  // the lists are not worth refusing
+            log("not enough free space to make the shaders' program lists (" + np::detail::human_size(need) +
+                " needed, " + np::detail::human_size(sp.available) + " free): the shaders are kept without them");
+            shader_lists_only_ = false, shaders_done_ = true, shader_input_bytes_ = 0;
+            need = space_needed(r_, targets_.size(), in_place_, false, compile).need;
+        }
+        if (known && sp.available + have_already < need)
             refuse("not enough free space for the game folder: " + np::detail::human_size(need) + " needed, " +
                    np::detail::human_size(sp.available) + " free on " + str(out_));
 
@@ -681,10 +735,20 @@ private:
 
     // ---- Shaders ----
     // The shaders, from the RomFS and main to SPIR-V (ACNHRecomp's shader stage, its translator built native):
-    // spirv/<hash>.spv, results.tsv, summary.txt.
+    // spirv/<hash>.spv, results.tsv, summary.txt, and the program lists programs.tsv and compute.tsv.
     void shaders() {
         stage(Stage::Shaders);
         std::error_code ec;
+        // romfs.pak's files for the tool: gone however the stage ends (and what a crash left, first)
+        const fs::path unpacked = out_ / ".import" / "shaders_romfs";
+        struct Gone {
+            fs::path p;
+            ~Gone() {
+                std::error_code e;
+                fs::remove_all(p, e);
+            }
+        } gone{unpacked};
+        fs::remove_all(unpacked, ec);
         if (shaders_done_) {
             if (!fs::exists(out_ / ".import" / "shaders.build_id", ec)) made("shaders");  // a folder from before it
             log("shaders: converted before, kept");
@@ -692,6 +756,8 @@ private:
         }
         const unsigned jobs = std::max(1u, std::thread::hardware_concurrency());
         const fs::path work = out_ / ".import" / "shaders_extracted", lg = out_ / ".import" / "shaders.log";
+        const std::string main_bin = str(out_ / "analysis" / "main.bin");
+        if (shader_lists_only_) return shader_lists(unpacked, work, lg, main_bin, jobs);
         uncomplete("the shaders");
         // what an earlier conversion left (of another version, or cut short) goes: spirv/ (the preparation's, check()),
         // spirv.pak
@@ -702,22 +768,16 @@ private:
         fs::create_directories(out_ / ".import", ec);
         fs::create_directories(out_ / "spirv", ec);
         mark_own(out_ / "spirv");
-        // extracted from the RomFS and main, then translated (spirv_harness --prepare)
-        const std::vector<std::string> argv = {o_.shader_tool, "--prepare", r_.romfs.path, str(out_ / "analysis" / "main.bin"),
-                                               "--out", str(work), "--spirv", str(out_ / "spirv"), "--jobs",
-                                               std::to_string(jobs), "--no-val"};
-        std::atomic<bool> done{false};
-        int rc = -1;
-        std::thread t([&] {
-            rc = gl::run(argv, str(lg), {}, &cancel_);
-            done = true;
-        });
-        while (!done) {  // the tool's last line as the item
-            std::this_thread::sleep_for(std::chrono::milliseconds(250));
-            if (std::string ln = last_line(lg); !ln.empty()) progress(0.5, ln.substr(0, 200));
+        std::string romfs = r_.romfs.path;
+        if (romfs_pak_) {
+            if (std::string why = unpack_shader_inputs(unpacked); !why.empty())
+                fail("romfs.pak: the files the shader tool reads could not be copied out of it (" + why + ")");
+            romfs = str(unpacked);
         }
-        t.join();
-        if (cancel_) throw Failure{4, "cancelled"};
+        // extracted from the RomFS and main, then translated (spirv_harness --prepare)
+        const int rc = run_shader_tool({o_.shader_tool, "--prepare", romfs, main_bin, "--out", str(work), "--spirv",
+                                        str(out_ / "spirv"), "--jobs", std::to_string(jobs), "--no-val"},
+                                       lg);
         if (rc != 0) fail("the shader tool failed (" + std::to_string(rc) + "; log: " + str(lg) + "):\n" + tail_of(lg, 1500));
         size_t spv = 0;
         for (const auto& e : fs::directory_iterator(out_ / "spirv", ec))
@@ -730,6 +790,81 @@ private:
         while (!summary.empty() && (summary.back() == '\n' || summary.back() == '\r')) summary.pop_back();
         log("shaders: " + std::to_string(spv) + " converted; " + summary);
         progress(1);
+    }
+
+    // The program lists alone, for shaders converted before the tool wrote them (spirv_harness --extract: what
+    // --prepare extracts, without translating it again). The game plays without them (the pipeline builder then
+    // builds only the pipelines played before): when they cannot be made, the shaders are kept as they are.
+    void shader_lists(const fs::path& unpacked, const fs::path& work, const fs::path& lg, const std::string& main_bin,
+                      unsigned jobs) {
+        std::error_code ec;
+        auto without = [&](const std::string& why) {
+            fs::remove_all(work, ec);
+            log("shaders: converted before, kept; their program lists were not made (" + why +
+                "): the pipeline cache is built from the pipelines played instead");
+            progress(1);
+        };
+        std::string romfs = r_.romfs.path;
+        if (romfs_pak_) {
+            if (std::string why = unpack_shader_inputs(unpacked); !why.empty())
+                return without("romfs.pak: the files the shader tool reads could not be copied out of it: " + why);
+            romfs = str(unpacked);
+        }
+        fs::remove_all(work, ec);
+        const int rc = run_shader_tool({o_.shader_tool, "--extract", romfs, main_bin, "--out", str(work), "--jobs",
+                                        std::to_string(jobs)},
+                                       lg);
+        if (rc != 0) return without("the shader tool failed (" + std::to_string(rc) + "; log: " + str(lg) + ")");
+        for (const char* name : {"programs.tsv", "compute.tsv"})
+            if (!fs::is_regular_file(work / name, ec)) return without("the shader tool wrote no " + std::string(name));
+        fs::create_directories(out_ / "spirv", ec);
+        mark_own(out_ / "spirv");
+        // compute.tsv first: the lists are taken as made once programs.tsv is there too (check())
+        for (const char* name : {"compute.tsv", "programs.tsv"}) copy_file_atomic(work / name, out_ / "spirv" / name, cancel_);
+        fs::remove_all(work, ec);
+        if (!fs::exists(out_ / ".import" / "shaders.build_id", ec)) made("shaders");
+        std::ifstream programs(out_ / "spirv" / "programs.tsv", std::ios::binary);
+        size_t n = 0;
+        for (std::string ln; std::getline(programs, ln);) n++;
+        log("shaders: converted before, kept; their program lists made (" + std::to_string(n ? n - 1 : 0) +
+            " vertex+fragment programs)");
+        progress(1);
+    }
+
+    // romfs.pak's files the shader tool reads, copied out into `dir` (empty first): "" when done, else why not.
+    std::string unpack_shader_inputs(const fs::path& dir) {
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+        progress(0, "romfs.pak: the files the shader tool reads");
+        np::PakOptions po;
+        po.cancel = &cancel_;
+        po.progress = [&](const np::PakProgress& p) {
+            progress(0.4 * (p.bytes_total ? double(p.bytes_done) / double(p.bytes_total) : 1),
+                     "romfs.pak: the files the shader tool reads");
+        };
+        const np::PakResult pr = np::unpack_romfs_pak(r_.romfs.path, str(dir), shader_input, po);
+        if (pr.cancelled || cancel_) throw Failure{4, "cancelled"};
+        if (!pr.ok) return pr.error;
+        log("romfs.pak: " + std::to_string(pr.files) + " files (" + np::detail::human_size(pr.bytes) +
+            ") copied out for the shader tool");
+        return "";
+    }
+
+    // The shader tool run to its end (or until cancelled: Failure 4), its output in `lg`, its last line the item.
+    int run_shader_tool(const std::vector<std::string>& argv, const fs::path& lg) {
+        std::atomic<bool> done{false};
+        int rc = -1;
+        std::thread t([&] {
+            rc = gl::run(argv, str(lg), {}, &cancel_);
+            done = true;
+        });
+        while (!done) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+            if (std::string ln = last_line(lg); !ln.empty()) progress(0.5, ln.substr(0, 200));
+        }
+        t.join();
+        if (cancel_) throw Failure{4, "cancelled"};
+        return rc;
     }
 
     // ---- Packs ----
@@ -1150,6 +1285,8 @@ private:
     std::vector<std::string> targets_;
     std::string build_id_, version_, previous_build_, err_, index_;
     bool in_place_ = false, romfs_pak_ = false, shaders_done_ = false, skip_recompile_ = false, complete_before_ = false;
+    bool shader_lists_only_ = false;  // shaders converted before the tool listed their programs: the lists alone made
+    uint64_t shader_input_bytes_ = 0;  // what the shader tool reads of romfs.pak, copied out of it for the tool
 };
 
 void worker(Options o) {

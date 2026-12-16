@@ -713,6 +713,77 @@ static void test_romfs_pak() {
     // Replacing an older pack.
     CHECK(write_romfs_pak(s(t), s(g_tmp / "old.pak")).ok && read_all(g_tmp / "old.pak") == pak);
     CHECK(!write_romfs_pak(s(g_tmp / "nowhere"), s(g_tmp / "x.pak")).ok && !fs::exists(g_tmp / "x.pak"));
+
+    // Read back by read_romfs_pak_index, and files of it copied out (the shader tool's, prepare.cpp).
+    RomfsPakLayout back;
+    CHECK(read_romfs_pak_index(s(mine), back, err) && back.files.size() == l.files.size() && back.size == l.size &&
+          back.header_size == l.header_size);
+    for (size_t i = 0; i < back.files.size() && i < l.files.size(); i++)
+        CHECK(back.files[i].path == l.files[i].path && back.files[i].offset == l.files[i].offset &&
+              back.files[i].size == l.files[i].size);
+    const fs::path out = g_tmp / "unpacked";
+    auto pick = [](const std::string& p) { return p.rfind("Model/", 0) == 0 || p.rfind("deep/", 0) == 0; };
+    seen.clear();
+    PakOptions uo;
+    uo.progress = [&](const PakProgress& p) { seen.push_back(p); };
+    r = unpack_romfs_pak(s(mine), s(out), pick, uo);
+    size_t picked = 0;
+    for (auto& [path, b] : want) {
+        const fs::path f = out / fs::path(std::u8string(path.begin(), path.end()));
+        if (!pick(path)) {
+            CHECK(!fs::exists(f));
+            continue;
+        }
+        picked++;
+        CHECK(fs::is_regular_file(f) && read_all(f) == b);
+    }
+    CHECK(r.ok && r.files == picked && picked == std::size(sizes) + 1);
+    CHECK(!seen.empty() && seen.back().files_done == picked && seen.back().bytes_done == r.bytes &&
+          seen.back().bytes_total == r.bytes);
+    // cancelled: stopped, what was copied left to the caller (a folder it deletes)
+    cancel = true;
+    PakOptions uc;
+    uc.cancel = &cancel;
+    r = unpack_romfs_pak(s(mine), s(g_tmp / "unpacked2"), pick, uc);
+    CHECK(!r.ok && r.cancelled);
+    cancel = false;
+    // a pack cut short, a path that would leave the folder, no pack: refused, nothing written
+    write_file(g_tmp / "short.pak", Bytes(pak.begin(), pak.end() - 100));
+    CHECK(!read_romfs_pak_index(s(g_tmp / "short.pak"), back, err) && err.find("past its end") != std::string::npos);
+    CHECK(!unpack_romfs_pak(s(g_tmp / "short.pak"), s(g_tmp / "unpacked3"), pick).ok && !fs::exists(g_tmp / "unpacked3"));
+    for (const std::string bad : {"../x", "a/../../x", "/x", "a//b", "a\\b", "C:x", "a/./b", "a/"}) {
+        std::string h = "NXRP";
+        auto le = [&](uint64_t v, int n) {
+            for (int i = 0; i < n; i++) h += char((v >> (8 * i)) & 0xFF);
+        };
+        le(1, 4), le(1, 4), le(bad.size(), 2), h += bad, le(0, 8), le(1, 8);
+        const uint64_t at = (h.size() + 15) & ~uint64_t(15);
+        h.replace(h.size() - 16, 8, std::string(8, '\0'));
+        for (int i = 0; i < 8; i++) h[h.size() - 16 + i] = char((at >> (8 * i)) & 0xFF);
+        h.resize(at, '\0'), h += 'X';
+        write_text(g_tmp / "bad.pak", h);
+        CHECK(!read_romfs_pak_index(s(g_tmp / "bad.pak"), back, err) && err.find("no folder can hold") != std::string::npos);
+        CHECK(!unpack_romfs_pak(s(g_tmp / "bad.pak"), s(g_tmp / "unpacked3"), [](const std::string&) { return true; }).ok);
+        CHECK(!fs::exists(g_tmp / "unpacked3") && !fs::exists(g_tmp / "x"));
+    }
+    std::string good = "NXRP";  // the same, with a plain path: read
+    {
+        auto le = [&](uint64_t v, int n) {
+            for (int i = 0; i < n; i++) good += char((v >> (8 * i)) & 0xFF);
+        };
+        le(1, 4), le(1, 4), le(3, 2), good += "a/b", le(48, 8), le(1, 8);  // an index of 33 bytes
+        good.resize(48, '\0'), good += 'X';
+        write_text(g_tmp / "good.pak", good);
+        CHECK(read_romfs_pak_index(s(g_tmp / "good.pak"), back, err) && back.files.size() == 1 &&
+              back.files[0].offset == 48 && back.files[0].size == 1 && back.header_size == 33);
+        std::string inside = good;  // its file inside the index
+        inside[12 + 2 + 3] = 20;
+        write_text(g_tmp / "inside.pak", inside);
+        CHECK(!read_romfs_pak_index(s(g_tmp / "inside.pak"), back, err) && err.find("inside its index") != std::string::npos);
+        CHECK(unpack_romfs_pak(s(g_tmp / "good.pak"), s(g_tmp / "unpacked4"), [](const std::string&) { return true; }).ok &&
+              read_all(g_tmp / "unpacked4" / "a" / "b") == Bytes({'X'}));
+    }
+    CHECK(!read_romfs_pak_index(s(g_tmp / "nowhere.pak"), back, err) && !read_romfs_pak_index(s(t / "Z"), back, err));
 }
 
 static void test_spirv_pak() {
