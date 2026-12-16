@@ -463,11 +463,15 @@ void cpu_profile_register(const char* name);  // cpu_profile.cpp
 static void thread_main(void* p) {
     KThread* t = static_cast<KThread*>(p);
     t_self = t;
+#if defined(__ORBIS__)
     {
         std::lock_guard lk(g_k);  // with svcSetThreadCoreMask: a core set meanwhile is not lost
         t->host_tid = plat::current_thread_id();
         plat::set_guest_core(t->host_tid, std::max(t->core, 0));  // -2: the process's default core
     }
+#else
+    t->host_tid = plat::current_thread_id();
+#endif
     char name[16];
     std::snprintf(name, sizeof name, "g%llx", (unsigned long long)t->id);
     plat::set_thread_name(name);
@@ -520,9 +524,13 @@ uint32_t create_main_thread(uint64_t stack_size) {
     auto t = new_thread(0, 0, stack + stack_size, 44, 0);
     t->started = true;
     t_self = t.get();
+#if defined(__ORBIS__)
     std::lock_guard lk(g_k);
     t->host_tid = plat::current_thread_id();
     plat::set_guest_core(t->host_tid, 0);
+#else
+    t->host_tid = plat::current_thread_id();
+#endif
     return t->handle;
 }
 
@@ -653,10 +661,16 @@ static void svc_impl(CPU& c, uint32_t imm, uint64_t pc) {
         }
         case 0x0F: {  // SetThreadCoreMask(handle, ideal core, mask)
             rc = set_thread_core_mask(uint32_t(c.x[0]), int32_t(c.x[1]), c.x[2]);
-            // The host's placement follows (platform.h); a thread not started yet gets it at its start (thread_main).
-            std::lock_guard lk(g_k);
-            if (auto t = std::dynamic_pointer_cast<KThread>(handle_get(uint32_t(c.x[0]))); t && t->host_tid)
-                plat::set_guest_core(t->host_tid, std::max(t->core, 0));
+#if defined(__ORBIS__)
+            // The host's placement follows (platform.h); a thread not started yet gets it at its start (thread_main),
+            // one that has exited keeps a host id that may name another thread by now.
+            if (rc == 0) {
+                std::lock_guard lk(g_k);
+                if (auto t = std::dynamic_pointer_cast<KThread>(handle_get(uint32_t(c.x[0])));
+                    t && t->host_tid && !t->exited)
+                    plat::set_guest_core(t->host_tid, std::max(t->core, 0));
+            }
+#endif
             break;
         }
         case 0x10:  // GetCurrentProcessorNumber

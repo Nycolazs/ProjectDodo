@@ -197,8 +197,10 @@ uint64_t frame_thread_id(int role) { return g_role_tid[role & 1].load(std::memor
 void frame_thread_tick(int role) {
     Role& r = g_roles[role & 1];
     g_role_tid[role & 1].store(uint64_t(current_thread_id()), std::memory_order_relaxed);
+#if defined(__ORBIS__)
     thread_local bool placed[2] = {};
     if (!placed[role & 1]) placed[role & 1] = true, place_frame_thread(role & 1);  // the host's placement (platform.h)
+#endif
 #if defined(__ANDROID__)
     if (r.ticks % 60 == 0) place(role);
     int cpu = sched_getcpu();
