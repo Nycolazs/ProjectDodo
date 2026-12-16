@@ -366,12 +366,13 @@ void chosen_path(std::string& line, const char* key) {
     if (p.empty()) return;
     const size_t slash = p.find_last_of("/\\");
     const std::string_view file = slash == std::string_view::npos ? p : p.substr(slash + 1);
+    // Only an extension the game's pickers take: a folder's "Ana.Smith" is a name, not an extension.
     const size_t dot = file.rfind('.');
     std::string ext;
-    if (dot != std::string_view::npos && dot > 0 && file.size() - dot - 1 <= 8 && file.size() - dot - 1 > 0) {
-        ext = std::string(file.substr(dot));
-        for (size_t k = 1; k < ext.size(); k++)
-            if (!std::isalnum(static_cast<unsigned char>(ext[k]))) ext.clear();
+    if (dot != std::string_view::npos && dot > 0) {
+        const std::string e = lower(std::string(file.substr(dot + 1)));
+        for (const char* known : {"zip", "dat", "bin", "nfc", "json", "sav", "7z"})
+            if (e == known) ext = "." + e;
     }
     line = line.substr(0, s) + "<path>" + ext;
 }

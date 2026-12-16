@@ -295,6 +295,8 @@ static void scrub_runtime_lines() {
     CHECK(s(fmt("amiibo: picked %s", "/Volumes/Zelphine/amiibo/Raymond.bin")) == "amiibo: picked <path>.bin");
     CHECK(s(fmt("amiibo: picked %s", "content://com.android.providers/document/primary%3AZelphine")) ==
           "amiibo: picked <path>");
+    CHECK(s(fmt("saves: imported %s", "/mnt/x/Ana.Smith")) == "saves: imported <path>");  // a folder, not an extension
+    CHECK(s(fmt("amiibo: picked %s", "C:\\Users\\x\\Raymond.NFC")) == "amiibo: picked <path>.nfc");
     CHECK(s("saves: import failed: not a save") == "saves: import failed: not a save");
 
     // games/acnh/online.cpp: the Dodo Code, quoted.
