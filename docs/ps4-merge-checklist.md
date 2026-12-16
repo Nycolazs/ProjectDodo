@@ -27,6 +27,7 @@ promised). The rules in `PORTING.md` apply as well.
 - [ ] **Boot assets come from `tools/ps4/make_boot_assets.py`, not committed binaries.** The package's
       `/app0/boot` (`background.rgba`, `font.bin`, `menu_font.bin`) is written by that script while the package is
       made (`PORTING.md`, "PS4 boot screen assets"); no `.rgba` or `.bin` art, and no art from the game, is committed.
+      The package carries `assets/fonts/OFL-Nunito.txt`, as the Android build does.
 - [ ] **Split into pull requests** that can each be reviewed on their own, for example: the toolchain and sysroot
       scripts; the platform files and the PS4 branches in `CMakeLists.txt`; the graphics driver; the packaging; the
       experimental workflow. Shared groundwork already in the tree (`NX_PLATFORM=ps4`, `ZSTD_NO_TRACE`,

@@ -110,7 +110,10 @@ def check_dir(folder):
 
 def load_pillow():
     global Image, ImageDraw, ImageFilter, ImageFont
-    from PIL import Image, ImageDraw, ImageFilter, ImageFont
+    try:
+        from PIL import Image, ImageDraw, ImageFilter, ImageFont
+    except ImportError:
+        raise SystemExit('make_boot_assets: writing the assets needs Pillow 9.1 or newer (pip install pillow)')
 
 
 def font(size):
@@ -195,7 +198,8 @@ def make_background():
         (1450 - W // 2, 1050 - H // 2, 1450 + W // 2, 1050 + H // 2)).point(lambda v: max(0, v - 150) * 255 // 105)
     im = Image.composite(Image.new('RGB', (W, H), dark), im, corners).convert('RGBA')
 
-    # the name: "Project" in cream and "Dodo" in coral on two lines, as the dark logo (assets/logo-dark.svg)
+    # the name: "Project" in cream and "Dodo" in coral on two lines, in the dark logo's colours
+    # (assets/logo-dark.svg); the letters are Nunito, not the logo's own
     big = font(178)
     words = (('Project', e.CREAM), ('Dodo', e.CORAL))
     widths = [round(big.getlength(w)) for w, _ in words]

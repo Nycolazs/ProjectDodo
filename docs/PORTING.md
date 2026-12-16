@@ -316,7 +316,8 @@ The boot screen (`runtime/src/ps4/ps4_boot_draw.cpp`) and the L3 + R3 quick menu
 from `/app0/boot`; without them the system splash stays and there is no menu. They are not committed:
 `tools/ps4/make_boot_assets.py` (Python 3 and Pillow) writes them from the emblem (`tools/make_emblem.py`'s dodo on
 the brand green) and Nunito Bold (`assets/fonts/Nunito-700.ttf`, SIL OFL 1.1); the same Pillow and FreeType give the
-same bytes. The packaging script calls it on its stage folder (the package's `/app0`) before it builds the package:
+same bytes. The packaging script must call it on its stage folder (the package's `/app0`) before it builds the package
+(the fork's scripts don't yet):
 
 ```sh
 python3 -I tools/ps4/make_boot_assets.py --out "$STAGE/boot"
@@ -332,7 +333,8 @@ python3 -I tools/ps4/make_boot_assets.py --out "$STAGE/boot"
 `--check DIR` checks three files against the loaders' rules (sizes, magic, the cell arithmetic, the layout's heights)
 and `--preview DIR` also writes `boot.png` and `fonts.png`, what the console would draw. `tests/ps4_boot_assets_test.py`
 (`python3 -I`, in `ctest`) checks a fresh set and that two runs give the same bytes.
-The package carries `assets/fonts/OFL-Nunito.txt` with the other licence texts.
+The glyphs are a rendering of Nunito, so the package must carry `assets/fonts/OFL-Nunito.txt` (SIL OFL 1.1), as the
+Android build does.
 
 ## Known pitfalls on a console
 
