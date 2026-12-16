@@ -1327,7 +1327,8 @@ void page_video() {
     const bool nvidia = false;
     const std::string method = aa == "fxaa" || aa == "smaa" ? aa : "off";
 #endif
-    row("video.aa", "video.aa.desc", [&](float w) {
+    // SMAA is experimental (games/acnh/smaa.cpp): its description says so while it is chosen.
+    row("video.aa", method == "smaa" ? "video.aa.smaa.desc" : "video.aa.desc", [&](float w) {
         Choices methods;
 #if defined(_WIN32)
         if (nvidia || method == "dlaa") methods.push_back({"dlaa", tr("video.aa.dlss")});

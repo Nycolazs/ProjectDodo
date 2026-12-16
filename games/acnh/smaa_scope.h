@@ -43,17 +43,24 @@ inline void smaa_restore(agl::PostEffects& p, const SmaaFields& saved) {
 
 // The FilterAA inits seen (their x0), and the post effects' decisions already logged. An init's x0 counts for the post
 // effects that hold it: from the post effects' start to its FilterAA (offsetof(PostEffects, aa)), so that it matches
-// whether the init is given the FilterAA (expected) or the post effects. Bounded: a full list takes no more, and a
-// full log list says so once.
+// whether the init is given the FilterAA (expected) or the post effects. Bounded: a full list takes no more, and says
+// so once.
 class SmaaScope {
 public:
     static constexpr int kMax = 32;
 
-    void init_seen(uint64_t init_this) {
+    // Records an init; true once, for the first init that finds the list full (not recorded; the caller logs it).
+    bool init_seen(uint64_t init_this) {
         std::lock_guard<std::mutex> lock(mutex_);
         for (int i = 0; i < inits_; i++)
-            if (init_[i] == init_this) return;
-        if (inits_ < kMax) init_[inits_++] = init_this;
+            if (init_[i] == init_this) return false;
+        if (inits_ < kMax) {
+            init_[inits_++] = init_this;
+            return false;
+        }
+        if (inits_full_logged_) return false;
+        inits_full_logged_ = true;
+        return true;
     }
 
     bool initialized(uint64_t post_effects) const {
@@ -83,7 +90,7 @@ private:
     uint64_t init_[kMax] = {}, seen_[kMax] = {};
     SmaaSkip seen_decision_[kMax] = {};
     int inits_ = 0, seens_ = 0;
-    bool full_logged_ = false;
+    bool full_logged_ = false, inits_full_logged_ = false;
 };
 
 }  // namespace nx

@@ -4,10 +4,14 @@
 // there, before the UI is drawn). Two detours turn 3.0.3's on: FilterAA's init makes the lookup textures, and before
 // each post-effect draw the type, enable and filter_aa are set again (the env files are applied again on every scene
 // change). Read at start: the textures are made once, at boot.
-// The draw runs for every post effects, and their config may be shared: SMAA is forced only on post effects whose own
-// FilterAA+0x988 is above 0 and whose FilterAA's init was seen (its lookup textures made), and the three fields are
-// put back after the draw, so nothing is left set for other users (smaa_scope.h). It was set for all, and never put
-// back, when the full-screen menus' animated backgrounds were seen black with SMAA on (#71).
+// The draw runs for every post effects, and their config may be shared. This narrows the forcing: SMAA is forced only
+// on post effects whose own FilterAA+0x988 is above 0 and whose FilterAA's init was seen (its lookup textures made),
+// and the three fields are put back after the draw, so nothing is left set for other users (smaa_scope.h). It was set
+// for all, and never put back, when the full-screen menus' animated backgrounds were seen black with SMAA on (#71;
+// AA off or FXAA does not do it). Not yet confirmed to fix them: the log lines "SMAA on (the game's own) for the post
+// effects at ..." and "SMAA left off for the post effects at ..." tell which case it is (the menus' post effects left
+// off, or the same post effects as the field's, where SMAA itself would be the cause). The settings call SMAA
+// experimental.
 #include <cstdint>
 #include <string>
 
@@ -31,7 +35,8 @@ void filter_aa_init(CPU& c, uint64_t address, Fn original, int) {
     const uint64_t self = c.x[0];  // the FilterAA (x0 is lost by the call)
     as<agl::FilterAAInit>(c.x[1])->smaa_textures = true;
     call_past_detour(c, address, original);
-    g_scope.init_seen(self);
+    if (g_scope.init_seen(self))
+        log("acnh: SMAA: more FilterAA inits than are kept; the post effects of the rest stay off");
     log("acnh: SMAA's lookup textures made (FilterAA at %#llx)", (unsigned long long)self);
 }
 

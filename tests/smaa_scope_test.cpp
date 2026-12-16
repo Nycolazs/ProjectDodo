@@ -87,7 +87,10 @@ void scope() {
     EXPECT(!b.first_seen(0x9000, SmaaSkip::none, &full) && full);
     EXPECT(!b.first_seen(0x9001, SmaaSkip::none, &full) && !full);
     EXPECT(!b.first_seen(0x1000, SmaaSkip::none, &full) && !full);
-    for (int i = 0; i < nx::SmaaScope::kMax + 4; i++) b.init_seen(0x100000 + i * 0x1000);
+    for (int i = 0; i < nx::SmaaScope::kMax; i++) EXPECT(!b.init_seen(0x100000 + i * 0x1000));
+    EXPECT(!b.init_seen(0x100000));  // already kept
+    EXPECT(b.init_seen(0x100000 + nx::SmaaScope::kMax * 0x1000));  // the first that does not fit: logged
+    EXPECT(!b.init_seen(0x100000 + (nx::SmaaScope::kMax + 1) * 0x1000));  // once
     EXPECT(b.initialized(0x100000) && !b.initialized(0x100000 + (nx::SmaaScope::kMax + 1) * 0x1000));
 }
 
