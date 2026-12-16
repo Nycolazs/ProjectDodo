@@ -18,7 +18,11 @@ promised). The rules in `PORTING.md` apply as well.
       request and the README's *License* section list them, and packages carry their licence texts.
 - [ ] **Rebased onto `next`'s platform interface.** `platform_ps4.cpp` implements `runtime/src/platform.h` as it is on
       `next`: `bool start_thread(...)`, `thread_cpu_ns()`, `key_pressed(...)`, `key_typed(...)`,
-      `last_input_device()`, `set_mouse_touch(..., hovers)`.
+      `last_input_device()`, `set_mouse_touch(..., hovers)`, and the PS4's three hooks (`set_guest_core`,
+      `place_frame_thread`, `prefault`), which the shared code already calls. The port's `platform.h` changes no
+      line of it: `direct_memory_free()` and `take_diag_request()` are declared in the port's own headers,
+      `content_root()` is dropped (`data_root()`), and the quick menu changes FSR through the settings
+      (`PORTING.md`, "PS4") instead of `live_fsr()`.
 - [ ] **The shared helpers are used.** Thread stacks are sized with `thread_stack.h` (`NX_DEFAULT_THREAD_STACK_KIB` for
       the platform's default) and temporary files go through `temp_file.h`, instead of code of the port's own.
 - [ ] **No game code inside a shared package.** A package that is published or shared holds the player alone. The
@@ -31,4 +35,5 @@ promised). The rules in `PORTING.md` apply as well.
 - [ ] **Split into pull requests** that can each be reviewed on their own, for example: the toolchain and sysroot
       scripts; the platform files and the PS4 branches in `CMakeLists.txt`; the graphics driver; the packaging; the
       experimental workflow. Shared groundwork already in the tree (`NX_PLATFORM=ps4`, `ZSTD_NO_TRACE`,
-      `acnh_prepare --gen-only`/`--keep-gen`, the `__ORBIS__` guards) is not repeated.
+      `acnh_prepare --gen-only`/`--keep-gen`, the `__ORBIS__` guards, the three platform hooks and their calls) is
+      not repeated.

@@ -295,11 +295,28 @@ What is in the tree now, shared and platform-neutral, so that the port's own pul
 - **`__ORBIS__` guards** (the PS4 build defines it) in two shared files: `loader.cpp` writes `nx.log` in
   the data root, as Android does (`data_root()` is the app's own folder there, with nothing above it), and
   `bug_report.cpp` does not use SDL3, which the PS4 build has not (the report goes next to the logs).
+- **Three platform hooks** in `runtime/src/platform.h`, declared for `__ORBIS__` and empty inline functions on every
+  other platform (nothing changes there), with their calls in the shared code. The design is cvspaep's PS4 port's:
+  - `set_guest_core(host_tid, core)`: a guest thread's core, at its start and on `svcSetThreadCoreMask` (`kernel.cpp`),
+    so the port can spread the guest's threads over the console's cores (`NX_PS4_CORES`);
+  - `place_frame_thread(role)`: once per thread and role, on its first `frame_thread_tick` (`frame_stats.cpp`), so the
+    thread that replays and presents can have a core of its own;
+  - `prefault(addr, size)`: committed guest memory made present before a host system call writes it (the sockets'
+    `recv`, `hle_hostnet.cpp`), since the port maps guest memory on first touch and the OS kernel's writes to a page
+    not mapped yet fail. `read_at` is the port's own, so it does this itself.
+
+  The fork's other additions to `platform.h` are not in the interface: `direct_memory_free()` (read by nothing in
+  the shared code: it stays in `memguard_ps4.cpp`), `content_root()` (the same folder as `data_root()` for now; game
+  content inside a package is for later), `take_diag_request()` (a PS4 debugging request with no consumer in this
+  tree) and `live_fsr()` (the quick menu changes FSR as the settings screen does: `setenv("NX_FSR", ...)` and
+  `NX_FSR_SHARP`, then `config_set` of `video.upscaler` and `video.fsr_sharpness_pct`, whose generation the present
+  step reads again).
 
 What the port's own pull requests would bring:
 
 - the platform files: `runtime/src/platform_ps4.cpp`, `memguard_ps4.cpp` and `runtime/src/ps4/` (video output and
-  the Vulkan surface, the boot screen, the quick menu), with the declarations they add to `platform.h`;
+  the Vulkan surface, the boot screen, the quick menu), implementing `platform.h` as it is (the three hooks above
+  included) and adding nothing to it;
 - the toolchain file that sets `NX_PLATFORM=ps4`, the PS4 branches in `CMakeLists.txt`, and the scripts that build
   the sysroot and the package;
 - the graphics driver (Mesa's RADV on the PS4's GPU) and any other library it links, each with its licence;
