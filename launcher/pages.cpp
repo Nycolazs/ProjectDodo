@@ -4070,8 +4070,10 @@ void island_shift(int64_t days, int64_t hours, int64_t minutes) {
 }
 
 // A game running from this folder (its saves' lock held, as a Discord join checks): it keeps its clock in memory and
-// writes it back to config.ini, over a change made here. Looked at once a second, not every frame.
+// writes it back to config.ini, over a change made here. Looked at once a second, not every frame. Without a valid
+// build there is no game folder to look in (taking the lock would make user/ where the launcher runs).
 bool game_running() {
+    if (*g_build_problem || g_build.data.empty()) return false;
     static double s_next = 0;
     static bool s_running = false;
     if (const double now = ImGui::GetTime(); now >= s_next) {
