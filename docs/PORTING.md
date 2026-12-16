@@ -226,8 +226,8 @@ builds without it), zlib when found, and libvpx and libvorbis for the movies whe
 play black). Each of those has to build with the new toolchain or be left out.
 
 An x86-64 console is built at an x86-64 level its CPU has: `NX_X86_LEVEL=v2` (SSE4.2, no AVX2 or FMA) for the PS4's
-Jaguar cores (its `NX_PLATFORM` block forces it), `v3` for the PS5's Zen 2. The game's code is built without FMA contraction either way, so its float
-results round as they do on the Switch.
+Jaguar cores (its `NX_PLATFORM` block forces it), `v3` for the PS5's Zen 2. The game's code is built without FMA
+contraction either way, so its float results round as they do on the Switch.
 
 The unit tests (`NX_TESTS=ON`, `ctest`) build without the game. Run them on the build machine; any that test code you
 changed for the platform should pass with its compiler too.
@@ -277,10 +277,10 @@ jobs:
 
 ## PS4 (experimental)
 
-A port to the PS4 is being brought in from a community fork. It is **experimental**: off by default, not in any
-release, and nothing here is promised to run. It needs a **jailbroken console** (homebrew only), and it is built with
-the open toolchain only ([OpenOrbis](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain)), never with Sony's SDK or
-anything taken from it (the rules above).
+A community fork ports Project Dodo to the PS4. What is here is groundwork for it, **experimental**: off by default,
+not in any release, and nothing here is promised to run. It needs a **jailbroken console** (homebrew only), and it is
+built with the open toolchain only ([OpenOrbis](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain)), never with
+Sony's SDK or anything taken from it (the rules above).
 
 What is in the tree now, shared and platform-neutral, so that the port's own pull requests stay small:
 
@@ -296,7 +296,7 @@ What is in the tree now, shared and platform-neutral, so that the port's own pul
   the data root, as Android does (`data_root()` is the app's own folder there, with nothing above it), and
   `bug_report.cpp` does not use SDL3, which the PS4 build has not (the report goes next to the logs).
 
-What the port's author brings in his own pull requests:
+What the port's own pull requests would bring:
 
 - the platform files: `runtime/src/platform_ps4.cpp`, `memguard_ps4.cpp` and `runtime/src/ps4/` (video output and
   the Vulkan surface, the boot screen, the quick menu), with the declarations they add to `platform.h`;
@@ -308,7 +308,7 @@ What the port's author brings in his own pull requests:
 Until the game's code is loaded from the game folder (a module loaded at run time, as the computers load
 `lib<game>_game`), a PS4 build has the game's code compiled in: such a package is for the player's own console only,
 built from their own game folder (`--gen-only`), and is never published or shared (the rules above). What the port
-must meet before it is merged is listed in [ps4-merge-checklist.md](ps4-merge-checklist.md).
+must meet before it can be considered for merging is listed in [ps4-merge-checklist.md](ps4-merge-checklist.md).
 
 ## Known pitfalls on a console
 

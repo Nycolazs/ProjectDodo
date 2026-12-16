@@ -602,14 +602,20 @@ static int base(const fs::path& src, const fs::path& work, const fs::path& cli, 
     write_text(outg / "gen" / "recomp_source.txt", "a stand-in\n");
     r = run_prep(base_options(in, outg, tool));  // built as usual: zig is needed
     CHECK(r.last.rc == 2 && r.last.error.find("toolchain (zig)") != std::string::npos);
+    // a library built from another main, which nothing builds again here: removed, its player would crash
     prep::Options gen_only = base_options(in, outg, tool);
     gen_only.gen_only = true;
+    const gl::Target* host = gl::find_target(gen_only.platforms[0]);
+    write_text(outg / "game" / host->name / host->lib_name, "MZ");
+    write_text(outg / "game" / host->name / "build.txt", "00000000000000000000000000000000\n");
     r = run_prep(gen_only);
     CHECK(r.last.rc == 0 && r.last.stage == prep::Stage::Done && r.last.overall == 1.0);
     CHECK(!r.stages.count(prep::Stage::Compile));
     CHECK(r.log.find("gen only (--gen-only): the code is in gen/, no library is built") != std::string::npos);
+    CHECK(r.log.find(std::string(host->name) + ": its library was built from another version") != std::string::npos);
     CHECK(text(outg / "gen" / "main" / "table.cpp") == "// the recompiled main\n");
-    CHECK(!fs::exists(outg / "game") && fs::exists(outg / ".import" / "complete") && fs::exists(outg / "romfs.pak"));
+    CHECK(!fs::exists(outg / "game" / host->name) && fs::exists(outg / ".import" / "complete") &&
+          fs::exists(outg / "romfs.pak"));
 
     std::puts("acnh_prepare: --exefs, --romfs, --dlc DIR:index, --out");
     set_env("NX_PREPARE_SKIP_RECOMP", "1");
@@ -625,7 +631,8 @@ static int base(const fs::path& src, const fs::path& work, const fs::path& cli, 
     CHECK(sh(q(cli) + " --out " + q(outg) + no_zig) == 2);  // the code in gen/ would be built: no zig there
     CHECK(sh(q(cli) + " --out " + q(outg) + " --keep-gen" + no_zig) == 2);  // the same, gen/ kept after
     CHECK(sh(q(cli) + " --out " + q(outg) + " --gen-only" + no_zig) == 0);
-    CHECK(text(outg / "gen" / "main" / "table.cpp") == "// the recompiled main\n" && !fs::exists(outg / "game"));
+    CHECK(text(outg / "gen" / "main" / "table.cpp") == "// the recompiled main\n");
+    CHECK(!fs::exists(outg / "game" / host->name));
 
     std::puts("acnh_prepare GAME --in-place: the RomFS stays loose where it is");
     const fs::path in2 = work / "in2" / "ACNH";
@@ -1160,12 +1167,17 @@ static int zig(const fs::path& src, const fs::path& work, const fs::path& tool, 
     CHECK(fs::last_write_time(lib) == lib_time);
 
     std::puts("--keep-gen: the library kept, and gen/ after the Compile stage; without it gen/ goes");
+    prep::Options keep = o;
+    keep.keep_gen = true;
+    r = run_prep(keep);  // no gen/ yet: gen/ is asked for, so the library being built does not skip the recompile
+    CHECK(r.last.rc == 0);
+    CHECK(r.log.find("its library built from this main for this version of Project Dodo: kept") == std::string::npos);
+    CHECK(r.log.find("recompile skipped (NX_PREPARE_SKIP_RECOMP): no code in gen/") != std::string::npos);
+    CHECK(fs::last_write_time(lib) == lib_time);
     if (sh("\"" + python + "\" -I " + q(src / "tools" / "make_fake_gen.py") + " " + q(out) + " 24") != 0) {
         std::puts("FAIL: tools/make_fake_gen.py");
         return 1;
     }
-    prep::Options keep = o;
-    keep.keep_gen = true;
     r = run_prep(keep);
     CHECK(r.last.rc == 0 && r.stages.count(prep::Stage::Compile));
     CHECK(r.log.find("its library is already built from this game's main, kept") != std::string::npos);

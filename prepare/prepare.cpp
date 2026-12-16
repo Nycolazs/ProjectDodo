@@ -341,6 +341,7 @@ public:
             log(std::string("gen only (--gen-only): ") +
                 (fs::exists(gen_ / "main" / "table.cpp") ? "the code is in gen/, no library is built"
                                                          : "no code in gen/, no library is built"));
+            remove_stale_libraries();  // before finish() says the folder is ready for this main
         } else if (!built && fs::exists(gen_ / "main" / "table.cpp")) {
             int rc = compile_all(false);
             // Not when the toolchain itself is at fault: without the variant it fails the same way after a second full
@@ -1229,8 +1230,19 @@ private:
             std::error_code ec;
             if (own_cache) fs::remove_all(cache, ec);  // its objects, of no use to the next platform
         }
-        // A platform not chosen this time whose library was built from another main (the folder prepared again with
-        // another update) would crash its player: it goes, and that platform needs preparing again.
+        remove_stale_libraries();
+        std::error_code ec;
+        if (o_.keep_gen) log("gen/ kept (--keep-gen)");
+        else fs::remove_all(gen_, ec);  // the libraries are built: the C++ is no longer needed
+        if (own_cache) fs::remove_all(cache, ec);
+        progress(1);
+        return 0;
+    }
+
+    // A platform's library built from another main (the folder prepared again with another update: a platform not
+    // chosen this time, or any with --gen-only, which builds none) would crash its player: it goes, and that platform
+    // needs preparing again.
+    void remove_stale_libraries() {
         std::error_code ec;
         for (const gl::Target& t : gl::targets()) {
             if (!fs::exists(out_ / "game" / t.name / t.lib_name, ec)) continue;
@@ -1240,11 +1252,6 @@ private:
             fs::remove_all(out_ / "game" / t.name, ec);
             log(std::string(t.name) + ": its library was built from another version of the game (" + id + "), removed");
         }
-        if (o_.keep_gen) log("gen/ kept (--keep-gen)");
-        else fs::remove_all(gen_, ec);  // the libraries are built: the C++ is no longer needed
-        if (own_cache) fs::remove_all(cache, ec);
-        progress(1);
-        return 0;
     }
 
     // ---- Finish ----

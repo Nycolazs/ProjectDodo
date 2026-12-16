@@ -1,7 +1,8 @@
 # PS4 port: merge checklist
 
-The PS4 port (`docs/PORTING.md`, "PS4") comes from a community fork and is merged as an experimental platform, off by
-default. Its pull requests are merged when each of these holds. The rules in `PORTING.md` apply as well.
+The PS4 port (`docs/PORTING.md`, "PS4") comes from a community fork, as an experimental platform, off by default. Its
+pull requests are only considered for merging once each of these holds (necessary, not sufficient; no merge is
+promised). The rules in `PORTING.md` apply as well.
 
 - [ ] **The workflows are restored.** `.github/workflows/build.yml` and `discord-guard.yml` are as they are on `next`;
       the port removes or changes none of the repository's workflows.
@@ -25,5 +26,5 @@ default. Its pull requests are merged when each of these holds. The rules in `PO
       package with the game's code compiled in is built by each player for their own console only.
 - [ ] **Split into pull requests** that can each be reviewed on their own, for example: the toolchain and sysroot
       scripts; the platform files and the PS4 branches in `CMakeLists.txt`; the graphics driver; the packaging; the
-      experimental workflow. Shared groundwork already on `next` (`NX_PLATFORM=ps4`, `ZSTD_NO_TRACE`,
+      experimental workflow. Shared groundwork already in the tree (`NX_PLATFORM=ps4`, `ZSTD_NO_TRACE`,
       `acnh_prepare --gen-only`/`--keep-gen`, the `__ORBIS__` guards) is not repeated.

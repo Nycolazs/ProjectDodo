@@ -72,10 +72,10 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     add_compile_options(-Wno-unused-label -Wno-unused-value -Wno-parentheses-equality -Wno-unused-variable
                         -Wno-unused-but-set-variable -Wno-constant-logical-operand -Wno-unused-function)
 endif()
-# A console platform (docs/PORTING.md, "How the platforms are wired in CMake"): NX_PLATFORM, set by the platform's
-# toolchain file (-DCMAKE_TOOLCHAIN_FILE). Empty for Windows, Linux, macOS and Android, which CMake knows by themselves.
-# A console's toolchain usually looks like UNIX to CMake, so its defaults are set here, before anything reads them, and
-# its branches below come before each elseif(UNIX).
+# A console platform (docs/PORTING.md, "How the four platforms are wired in CMake"): NX_PLATFORM, set by the
+# platform's toolchain file (-DCMAKE_TOOLCHAIN_FILE). Empty for Windows, Linux, macOS and Android, which CMake knows
+# by themselves. A console's toolchain usually looks like UNIX to CMake, so its defaults are set here, before anything
+# reads them, and its branches below come before each elseif(UNIX).
 set(NX_PLATFORM "" CACHE STRING "Console platform, set by its toolchain file (ps4); empty: the others")
 if(NX_PLATFORM STREQUAL "ps4")
     # Experimental (docs/PORTING.md, "PS4"): the OpenOrbis toolchain. AMD Jaguar has SSE4.2 and AVX but no AVX2 or FMA,
