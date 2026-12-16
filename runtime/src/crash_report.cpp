@@ -10,8 +10,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <cwchar>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <mutex>
 #include <random>
 #include <sstream>
@@ -26,7 +28,9 @@
 #include <intrin.h>
 #endif
 #else
+#include <fcntl.h>
 #include <sys/utsname.h>
+#include <unistd.h>
 #endif
 #if defined(__APPLE__)
 #include <sys/sysctl.h>
@@ -112,9 +116,45 @@ fs::path in_dir(const std::string& dir, const char* name) { return fs::u8path(di
 
 std::atomic<bool> g_armed{false};
 std::atomic<bool> g_noted{false};
-fs::path g_marker_path;
+#if defined(_WIN32)
+wchar_t g_marker_path[1024];
+#else
+char g_marker_path[1024];
+#endif
 char g_log_path[1024];
 char g_version[96];
+
+// The end of a UTF-8 text cut at n bytes, without a character's first bytes left alone at the end.
+size_t utf8_whole(const char* s, size_t n) {
+    size_t k = n;
+    while (k > 0 && (static_cast<unsigned char>(s[k - 1]) & 0xC0) == 0x80) k--;  // continuation bytes
+    if (k == 0) return n;
+    const unsigned char lead = static_cast<unsigned char>(s[k - 1]);
+    const size_t need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+    return n - (k - 1) >= need ? n : k - 1;
+}
+
+// For the crash handler: appends to a fixed buffer, no allocation, no stdio.
+struct Out {
+    char* p;
+    size_t n, cap;
+    void add(const char* s, size_t len) {
+        len = std::min(len, cap - n);
+        std::memcpy(p + n, s, len);
+        n += len;
+    }
+    void add(const char* s) { add(s, std::strlen(s)); }
+    void add(long long v) {
+        char b[24];
+        size_t k = sizeof b;
+        const bool neg = v < 0;
+        unsigned long long u = neg ? 0ull - (unsigned long long)v : (unsigned long long)v;
+        do b[--k] = char('0' + u % 10), u /= 10;
+        while (u);
+        if (neg) b[--k] = '-';
+        add(b + k, sizeof b - k);
+    }
+};
 
 }  // namespace
 
@@ -187,7 +227,15 @@ const char* crash_kind(const char* line) {
 
 void arm(const std::string& data_dir, const std::string& log_path, const char* version, bool enabled) {
     if (!enabled || data_dir.empty() || g_armed.load()) return;
-    g_marker_path = in_dir(data_dir, kMarkerFile);
+#if defined(_WIN32)
+    const std::wstring w = in_dir(data_dir, kMarkerFile).wstring();
+    if (w.size() >= std::size(g_marker_path)) return;
+    std::wmemcpy(g_marker_path, w.c_str(), w.size() + 1);
+#else
+    const std::string m = in_dir(data_dir, kMarkerFile).string();
+    if (m.size() >= sizeof g_marker_path) return;
+    std::memcpy(g_marker_path, m.c_str(), m.size() + 1);
+#endif
     std::snprintf(g_log_path, sizeof g_log_path, "%s", log_path.c_str());
     std::snprintf(g_version, sizeof g_version, "%s", version ? version : "");
     g_armed.store(true);
@@ -197,24 +245,33 @@ void note_line(const char* line) {
     if (!g_armed.load(std::memory_order_relaxed)) return;
     const char* kind = crash_kind(line);
     if (!kind || g_noted.exchange(true)) return;
-    // In the crash handler: no allocation, only the C library. The line's newlines (a fatal error's text) as spaces.
-    char sig[1024];
-    std::snprintf(sig, sizeof sig, "%s", line);
-    for (char* c = sig; *c; c++)
-        if (*c == '\n' || *c == '\r') *c = ' ';
-    char text[2400];
-    const int n = std::snprintf(text, sizeof text,
-                                "kind=%s\ntime=%lld\nversion=%s\nlog=%s\nattempts=0\nsending=0\nconsent=0\nsignature=%s\n",
-                                kind, (long long)std::time(nullptr), g_version, g_log_path, sig);
-    if (n <= 0) return;
+    // In the crash handler: no allocation and no stdio, a plain open, write and close. The whole line, as long as
+    // log()'s own buffer, its newlines (a fatal error's text) as spaces, never ending inside a character.
+    static char sig[2048];
+    size_t len = 0;
+    while (len < sizeof sig - 1 && line[len]) sig[len] = line[len] == '\n' || line[len] == '\r' ? ' ' : line[len], len++;
+    len = utf8_whole(sig, len);
+    static char text[4096];
+    Out o{text, 0, sizeof text};
+    o.add("kind="), o.add(kind), o.add("\ntime="), o.add((long long)std::time(nullptr));
+    o.add("\nversion="), o.add(g_version), o.add("\nlog="), o.add(g_log_path);
+    o.add("\nattempts=0\nsending=0\nconsent=0\nsignature="), o.add(sig, len), o.add("\n");
 #if defined(_WIN32)
-    FILE* f = _wfopen(g_marker_path.c_str(), L"wb");
+    const HANDLE f = CreateFileW(g_marker_path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return;
+    DWORD written = 0;
+    WriteFile(f, text, DWORD(o.n), &written, nullptr);
+    CloseHandle(f);
 #else
-    FILE* f = std::fopen(g_marker_path.c_str(), "wb");
+    const int f = ::open(g_marker_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (f < 0) return;
+    for (size_t at = 0; at < o.n;) {
+        const ssize_t w = ::write(f, text + at, o.n - at);
+        if (w <= 0) break;
+        at += size_t(w);
+    }
+    ::close(f);
 #endif
-    if (!f) return;
-    std::fwrite(text, 1, std::min(size_t(n), sizeof text - 1), f);
-    std::fclose(f);
 }
 
 // ---- privacy ----------------------------------------------------------------------------------------------------
@@ -272,16 +329,30 @@ void rest_after(std::string& line, const char* key, const char* with) {
     if (at != std::string::npos) line = line.substr(0, at + std::strlen(key)) + with;
 }
 
-// The quoted text after `key` ("island \"Pallet\"") as `with`.
-void quoted_after(std::string& line, const char* key, const char* with) {
+// The quoted text after `key` ("island \"Pallet\"") as `with`; `quote` ends it.
+void quoted_after(std::string& line, const char* key, const char* with, char quote = '"') {
     std::string l = lower(line);
     for (size_t at = l.find(key); at != std::string::npos; at = l.find(key, at + 1)) {
         const size_t q = at + std::strlen(key);
-        const size_t e = line.find('"', q);
+        const size_t e = line.find(quote, q);
+        if (e == q) continue;  // empty: nothing to hide
         if (e == std::string::npos) return;
         line = line.substr(0, q) + with + line.substr(e);
         l = lower(line);
     }
+}
+
+// What stands between `key` and `until` (case-insensitive; "": the end of the line) as `with`, unless it starts with
+// `unless` (another wording of the same line, with no name in it).
+void between(std::string& line, const char* key, const char* until, const char* with, const char* unless = nullptr) {
+    const std::string l = lower(line);
+    const size_t at = l.find(key);
+    if (at == std::string::npos) return;
+    const size_t s = at + std::strlen(key);
+    size_t e = line.size();
+    if (*until && (e = l.find(until, s)) == std::string::npos) return;  // another line
+    if (e <= s || (unless && l.compare(s, std::strlen(unless), unless) == 0)) return;
+    line = line.substr(0, s) + with + line.substr(e);
 }
 
 // The word after `key` as `with`, when `key` starts a word.
@@ -311,23 +382,39 @@ std::string scrub_names(const std::string& text) {
         std::string line = text.substr(at, end - at);
         at = end + 1;
         if (drop_line(line)) continue;
-        rest_after(line, "signed in as ", "<user>");
-        rest_after(line, "island backup saved as ", "<island>");
-        quoted_after(line, "island \"", "<island>");
+        // The lines of runtime/src that print a name (crash_report_test feeds their format strings); the names the
+        // game folder knows are also replaced wherever they stand (ScrubContext::names).
+        const std::string head = lower(trim(line));
+        rest_after(line, "signed in as ", "<user>");                         // rustendo_client.cpp
+        rest_after(line, "island backup saved as ", "<backup>");             // hle_olsc.cpp
+        quoted_after(line, "island \"", "<island>");                          // ldn_lan.cpp
         quoted_after(line, "player \"", "<player>");
         quoted_after(line, "user \"", "<user>");
-        if (starts_with(lower(trim(line)), "save_profiles:"))
+        if (starts_with(head, "save_profiles:"))                              // save_profiles.cpp
             word_after(line, "profile ", "<profile>"), word_after(line, "profile, ", "<profile>");
+        if (starts_with(head, "saves:")) {                                    // saves.cpp: <island>/<backup>
+            rest_after(line, "saves: backup ", "<backup>");
+            between(line, "cannot move the backup ", " into its island folder", "<backup>");
+        }
+        if (starts_with(head, "olsc:")) {                                     // hle_olsc.cpp
+            between(line, "restored the island backup ", "", "<backup>", "from rustendo");
+            between(line, "cannot restore the island backup ", ": ", "<backup>", "from rustendo");
+            between(line, "cannot zip the island backup ", " for rustendo", "<backup>");
+            between(line, "olsc: island backup ", " stored on rustendo", "<backup>", "not stored");
+        }
+        if (starts_with(head, "am: playerselect")) rest_after(line, " -> ", "<player>");  // svc_am.cpp
+        if (starts_with(head, "online:")) quoted_after(line, "code '", "<dodo>", '\'');  // games/acnh/online.cpp
         out += line;
         if (nl) out += '\n';
     }
     return out;
 }
 
-// /home/<name>, /Users/<name>, C:\Users\<name>, /var/home/<name>: the name as <user>.
+// /home/<name>, /Users/<name>, C:\Users\<name>, /var/home/<name>, /media/<name>, /run/media/<name>: the name, of
+// any length, as <user>.
 std::string scrub_user_dirs(const std::string& text) {
     static const char* const kDirs[] = {"/home/", "/users/", "\\users\\", "\\\\users\\\\", "/var/home/",
-                                        "\\documents and settings\\"};
+                                        "/run/media/", "/media/", "\\documents and settings\\"};
     const std::string l = lower(text);
     std::string out;
     out.reserve(text.size());
@@ -356,28 +443,46 @@ std::string scrub_user_dirs(const std::string& text) {
     return out;
 }
 
-// A user's name standing alone ("alice-pc", "by alice"): as <user>. Names under 3 letters would hit ordinary words.
-void scrub_user_names(std::string& text, const std::vector<std::string>& users) {
-    for (const std::string& u : users) {
-        if (u.size() < 3 || u == "<user>") continue;
-        const std::string lu = lower(u);
-        std::string l = lower(text);
-        std::string out;
-        size_t at = 0;
-        for (size_t f = l.find(lu); f != std::string::npos; f = l.find(lu, f + 1)) {
-            if (f < at) continue;
-            const bool before_ok = f == 0 || (!word_char(text[f - 1]) && text[f - 1] != '<');
-            const size_t e = f + lu.size();
-            const bool after_ok = e >= text.size() || (!word_char(text[e]) && text[e] != '>');
-            if (!before_ok || !after_ok) continue;
-            out.append(text, at, f - at);
-            out += "<user>";
-            at = e;
-        }
-        if (at == 0) continue;
-        out.append(text, at, std::string::npos);
-        text.swap(out);
+// A name standing alone ("alice-pc", "by alice", "Pallet's"), case-insensitive, as `with`. Word: not inside a longer
+// word. Component: only as a whole part of a path ("/mnt/al/"), for names too short to look for anywhere else.
+enum class Match { Word, Component };
+bool path_sep(char c) { return c == '/' || c == '\\'; }
+void replace_name(std::string& text, const std::string& name, const std::string& with, Match how) {
+    if (name.empty() || name == with) return;
+    const std::string ln = lower(name);
+    const std::string l = lower(text);
+    std::string out;
+    size_t at = 0;
+    for (size_t f = l.find(ln); f != std::string::npos; f = l.find(ln, f + 1)) {
+        if (f < at) continue;
+        const size_t e = f + ln.size();
+        const char before = f ? text[f - 1] : '\n', after = e < text.size() ? text[e] : '\n';
+        bool ok;
+        if (how == Match::Word)
+            ok = (!word_char(before) && before != '<') && (!word_char(after) && after != '>');
+        else
+            ok = path_sep(before) && (path_sep(after) || std::isspace(static_cast<unsigned char>(after)) ||
+                                      after == '"' || after == '\'' || after == ')' || after == ',');
+        if (!ok) continue;
+        out.append(text, at, f - at);
+        out += with;
+        at = e;
     }
+    if (at == 0) return;
+    out.append(text, at, std::string::npos);
+    text.swap(out);
+}
+
+// The computer's user names: alone from 3 characters, in paths at any length.
+void scrub_user_names(std::string& text, const std::vector<std::string>& users) {
+    for (const std::string& u : users) replace_name(text, u, "<user>", u.size() < 3 ? Match::Component : Match::Word);
+}
+
+// The names the game folder knows, the longest first ("Pallet Town" before "Pallet"): alone from 2 characters.
+void scrub_known_names(std::string& text, std::vector<std::pair<std::string, std::string>> names) {
+    std::sort(names.begin(), names.end(), [](const auto& a, const auto& b) { return a.first.size() > b.first.size(); });
+    for (const auto& [name, with] : names)
+        replace_name(text, name, with, name.size() < 2 ? Match::Component : Match::Word);
 }
 
 bool email_local(char c) { return std::isalnum(static_cast<unsigned char>(c)) || std::strchr("._%+-", c); }
@@ -627,6 +732,7 @@ std::string scrub(const std::string& text, const ScrubContext& ctx) {
         std::replace(fwd.begin(), fwd.end(), '\\', '/');
         if (fwd != home) replace_home(t, fwd, s + 1);
     }
+    scrub_known_names(t, ctx.names);
     t = scrub_user_dirs(t);
     scrub_user_names(t, ctx.users);
     t = scrub_emails(t);
@@ -636,6 +742,105 @@ std::string scrub(const std::string& text, const ScrubContext& ctx) {
     t = scrub_dodo(t);
     t = scrub_blobs(t);
     return t;
+}
+
+// The names the game folder knows (crash_report.h).
+namespace {
+
+// An island's name as the save keeps it in landname.dat: UTF-16LE, at most 10 characters (save_storage.cpp).
+std::string land_name(const fs::path& device_save) {
+    const std::string b = read_file(device_save / "landname.dat", 20);
+    std::string out;
+    for (size_t i = 0; i + 1 < b.size(); i += 2) {
+        const uint32_t c = uint32_t(static_cast<unsigned char>(b[i])) | uint32_t(static_cast<unsigned char>(b[i + 1])) << 8;
+        if (!c) break;
+        if (c < 0x80) out += char(c);
+        else if (c < 0x800) out += char(0xC0 | c >> 6), out += char(0x80 | (c & 0x3F));
+        else out += char(0xE0 | c >> 12), out += char(0x80 | (c >> 6 & 0x3F)), out += char(0x80 | (c & 0x3F));
+    }
+    return out;
+}
+
+std::string json_string_value(const std::string& j, const char* key) {
+    const size_t k = j.find(std::string("\"") + key + "\"");
+    if (k == std::string::npos) return {};
+    size_t q = j.find('"', j.find(':', k) == std::string::npos ? j.size() : j.find(':', k));
+    if (q == std::string::npos) return {};
+    std::string v;
+    for (size_t i = q + 1; i < j.size() && j[i] != '"'; i++) v += j[i] == '\\' && i + 1 < j.size() ? j[++i] : j[i];
+    return v;
+}
+
+}  // namespace
+
+void collect_names(const std::string& data_dir, ScrubContext& ctx) {
+    if (data_dir.empty()) return;
+    auto add = [&](const std::string& raw, const char* with) {
+        const std::string n = trim(raw);
+        if (n.empty() || n.size() > 64) return;
+        // The names given when there is none (users.cpp, saves.cpp): words every log has, and no one's.
+        for (const char* d : {"player", "user", "island", "unnamed island", "default"})
+            if (lower(n) == d) return;
+        for (const auto& [have, w] : ctx.names)
+            if (lower(have) == lower(n)) return;
+        ctx.names.emplace_back(n, with);
+    };
+    const fs::path root = fs::u8path(data_dir), user = root / "user";
+    // The players: users.txt, "<32 hex digits> <nickname>" a line (users.cpp); NX_USER_NAME names the first.
+    for (const std::string& line : split_lines(read_file(root / "users.txt", 64 << 10)))
+        if (line.size() > 33 && line[32] == ' ') add(line.substr(33), "<player>");
+    if (const char* n = std::getenv("NX_USER_NAME")) add(n, "<player>");
+    // The islands: the save in play's name and the save profiles', and the backup folders' (saves.cpp island_folder).
+    std::error_code ec;
+    add(land_name(user / "device_save"), "<island>");
+    for (fs::directory_iterator it(user / "profiles", ec), end; !ec && it != end; it.increment(ec))
+        add(land_name(it->path() / "device_save"), "<island>");
+    ec.clear();
+    for (fs::directory_iterator it(user / "backups", ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code e2;
+        if (!it->is_directory(e2)) continue;
+        auto u = it->path().filename().u8string();
+        std::string folder(u.begin(), u.end());
+        // "<island> <hash>" (saves.cpp): the island's name, and a reserved one's without the '_' it was given.
+        const size_t sp = folder.rfind(' ');
+        bool hashed = sp != std::string::npos && sp > 0 && folder.size() - sp - 1 >= 4;
+        for (size_t k = sp + 1; hashed && k < folder.size(); k++) hashed = std::isxdigit(static_cast<unsigned char>(folder[k])) != 0;
+        std::string name = hashed ? folder.substr(0, sp) : folder;
+        add(name, "<island>");
+        while (!name.empty() && name.back() == '_') name.pop_back();
+        add(name, "<island>");
+    }
+    // The Rustendo account (rustendo_client.cpp: <data root>/rustendo_network_account.json or rustendo_account.json).
+    for (const char* f : {"rustendo_network_account.json", "rustendo_account.json"})
+        add(json_string_value(read_file(root / f, 64 << 10), "username"), "<user>");
+}
+
+std::string valid_utf8(const std::string& s) {
+    std::string o;
+    o.reserve(s.size());
+    for (size_t i = 0; i < s.size();) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        const size_t n = c < 0x80 ? 1 : (c >> 5) == 0x6 ? 2 : (c >> 4) == 0xE ? 3 : (c >> 3) == 0x1E ? 4 : 0;
+        bool ok = n > 0 && i + n <= s.size();
+        for (size_t k = 1; ok && k < n; k++) ok = (static_cast<unsigned char>(s[i + k]) & 0xC0) == 0x80;
+        if (ok && n == 2) ok = c >= 0xC2;  // no overlong forms
+        if (ok && n == 3) {
+            const unsigned char c1 = static_cast<unsigned char>(s[i + 1]);
+            ok = !(c == 0xE0 && c1 < 0xA0) && !(c == 0xED && c1 >= 0xA0);  // nor surrogates
+        }
+        if (ok && n == 4) {
+            const unsigned char c1 = static_cast<unsigned char>(s[i + 1]);
+            ok = c <= 0xF4 && !(c == 0xF0 && c1 < 0x90) && !(c == 0xF4 && c1 >= 0x90);
+        }
+        if (!ok) {
+            o += '?';
+            i++;
+            continue;
+        }
+        o.append(s, i, n);
+        i += n;
+    }
+    return o;
 }
 
 // ---- the report -------------------------------------------------------------------------------------------------
@@ -774,12 +979,22 @@ std::string read_log(const fs::path& p) {
     return head + "[...]\n" + tail;
 }
 
+// The log's line is the marker's signature: the same, or (a line as long as log()'s buffer) the same up to the last
+// character's bytes the marker left out (note_line never ends inside a character).
 bool has_line(const std::string& text, const std::string& line) {
     for (size_t at = text.find(line); at != std::string::npos; at = text.find(line, at + 1)) {
         const size_t e = at + line.size();
-        if ((at == 0 || text[at - 1] == '\n') && (e == text.size() || text[e] == '\n' || text[e] == '\r')) return true;
+        size_t end = text.find('\n', e);
+        if (end == std::string::npos) end = text.size();
+        if (end > e && text[end - 1] == '\r') end--;
+        if ((at == 0 || text[at - 1] == '\n') && end >= e && (end == e || (line.size() >= 2000 && end - e < 4)))
+            return true;
     }
     return false;
+}
+
+bool is_signature(const std::string& l, const std::string& sig) {
+    return starts_with(l, sig) && l.size() - sig.size() < 4 && (l.size() == sig.size() || sig.size() >= 2000);
 }
 
 std::string json_escape(const std::string& s) {
@@ -849,7 +1064,7 @@ Report build_report(const ReportInput& in, const ScrubContext& ctx) {
         } else if (starts_with(l, "nvn/vk: driver ")) {
             driver = l.substr(15);
         }
-        if (l == m.signature) sig = k;
+        if (is_signature(l, m.signature)) sig = k;
     }
     // The crash's own lines: the indented ones after it (registers, guest and host stacks) and a GPU hang's.
     std::string stack;
@@ -893,17 +1108,17 @@ Report build_report(const ReportInput& in, const ScrubContext& ctx) {
         cut = nl == std::string::npos ? tail.size() : nl + 1;
         tail.erase(0, cut);
     }
-    r.text = utf8_cut(head + tail, kMaxReportBytes);
+    r.text = utf8_cut(valid_utf8(head + tail), kMaxReportBytes);
 
     std::string summary = "Version: " + (m.version.empty() ? std::string("unknown") : m.version) + "\n";
     summary += "OS: " + in.system.os + "\n";
     summary += "GPU: " + gpu + " (" + driver + ")\n";
     summary += "Kind: " + (m.kind.empty() ? std::string("crash") : m.kind) + "\n";
     summary += "Signature: " + m.signature;
-    r.summary = utf8_cut(scrub(summary, ctx), kMaxEmbedChars);
+    r.summary = utf8_cut(valid_utf8(scrub(summary, ctx)), kMaxEmbedChars);
     // No mentions at all: a log line with @everyone must not ping the channel.
     r.payload_json = std::string("{\"content\":\"\",\"allowed_mentions\":{\"parse\":[]},\"embeds\":[{\"title\":\"") +
-                     json_escape(utf8_cut("Crash report: " + in.system.platform, 200)) + "\",\"description\":\"" +
+                     json_escape(utf8_cut(valid_utf8("Crash report: " + in.system.platform), 200)) + "\",\"description\":\"" +
                      json_escape(r.summary) + "\",\"color\":14423100}],\"attachments\":[{\"id\":0,\"filename\":\"" +
                      kReportFileName + "\"}]}";
     return r;
@@ -930,9 +1145,10 @@ int sent_in_last_day(const std::vector<int64_t>& times, int64_t now) {
     return n;
 }
 
-Action decide(bool enabled, Policy policy, bool has_marker, bool consented, bool in_progress, int sent_last_day) {
+Action decide(bool enabled, Policy policy, bool has_marker, bool consented, bool in_progress, bool maybe_delivered,
+              int sent_last_day) {
     if (!enabled || !has_marker || in_progress) return Action::None;
-    if (policy == Policy::Never || sent_last_day >= kMaxPerDay) return Action::Drop;
+    if (maybe_delivered || policy == Policy::Never || sent_last_day >= kMaxPerDay) return Action::Drop;
     if (policy == Policy::Always || consented) return Action::Send;
     return Action::Ask;
 }
@@ -968,7 +1184,8 @@ bool same_crash(const Marker& a, const Marker& b) { return a.time == b.time && a
 void remove_marker(const std::string& dir, const Marker& m) {
     Marker cur;
     std::error_code ec;
-    if (!load_marker(dir, cur) || same_crash(cur, m)) fs::remove(in_dir(dir, kMarkerFile), ec);
+    if (load_marker(dir, cur) && !same_crash(cur, m)) return;
+    for (const char* f : {kMarkerFile, kTextFile, kPayloadFile}) fs::remove(in_dir(dir, f), ec);
 }
 
 std::string boundary_for(const std::string& a, const std::string& b) {
@@ -995,20 +1212,36 @@ Pending check(const std::string& data_dir, Policy policy, bool enabled, int64_t 
         fs::remove(in_dir(data_dir, kMarkerFile), ec);  // unreadable: nothing to report
         return p;
     }
-    const bool in_progress = p.marker.sending && now - p.marker.sending < kSendingStale && now >= p.marker.sending;
+    // A send claimed and never finished: still going (another program), or ended with the program mid-way and maybe
+    // delivered (dropped: never twice).
+    const bool claimed = p.marker.sending != 0;
+    const bool in_progress = claimed && now >= p.marker.sending && now - p.marker.sending < kSendingStale;
+    const bool maybe_delivered = claimed && !in_progress;
     const int sent = sent_in_last_day(parse_sent(read_file(in_dir(data_dir, kSentFile), 64 << 10)), now);
-    p.action = decide(enabled, policy, true, p.marker.consent, in_progress, sent);
+    p.action = decide(enabled, policy, true, p.marker.consent, in_progress, maybe_delivered, sent);
+    // A retry sends what the player saw, as it was stored at Send: never a report built again from the logs.
+    if (p.action == Action::Send && p.marker.consent) {
+        p.report.text = read_file(in_dir(data_dir, kTextFile), kMaxReportBytes + 1);
+        p.report.payload_json = read_file(in_dir(data_dir, kPayloadFile), 64 << 10);
+        if (p.report.text.empty() || p.report.payload_json.empty()) p.action = Action::Drop;
+    }
     if (p.action == Action::Drop) {
-        log("crash report: %s", policy == Policy::Never ? "not sent (turned off)" : "not sent (daily limit)");
+        log("crash report: not sent (%s)", maybe_delivered           ? "a send that may have arrived was cut short"
+                                           : policy == Policy::Never ? "turned off"
+                                           : sent >= kMaxPerDay      ? "daily limit"
+                                                                     : "the stored report is gone");
         remove_marker(data_dir, p.marker);
     }
     if (p.action != Action::Ask && p.action != Action::Send) return p;
+    if (!p.report.text.empty()) return p;
     ReportInput in;
     in.marker = p.marker;
     in.system = system_info();
     in.config_ini = read_file(in_dir(data_dir, "config.ini"), 1 << 20);
     in.log_text = read_crash_log(p.marker, in.log_name);
-    p.report = build_report(in, scrub_context_from_env());
+    ScrubContext ctx = scrub_context_from_env();
+    collect_names(data_dir, ctx);
+    p.report = build_report(in, ctx);
     return p;
 }
 
@@ -1031,7 +1264,14 @@ bool send(const std::string& data_dir, const Pending& p, const std::string& url,
         return false;
     }
     m.attempts++, m.sending = now, m.consent = true;
-    write_file(in_dir(data_dir, kMarkerFile), format_marker(m));
+    // What goes, as it is now, beside the marker: a retry sends exactly this.
+    if (!write_file(in_dir(data_dir, kTextFile), p.report.text) ||
+        !write_file(in_dir(data_dir, kPayloadFile), p.report.payload_json) ||
+        !write_file(in_dir(data_dir, kMarkerFile), format_marker(m))) {
+        log("crash report: not sent (its files can't be written)");
+        remove_marker(data_dir, m);
+        return false;
+    }
 
     const std::string boundary = boundary_for(p.report.payload_json, p.report.text);
     const SendResult r = sender(url, "multipart/form-data; boundary=" + boundary,
@@ -1072,6 +1312,10 @@ void send_async(const std::string& data_dir, const Pending& p, const std::string
         g_sends--;
         g_sends_cv.notify_all();
     }).detach();
+}
+
+void wait_sends_at_exit() {
+    if (!wait_sends(5)) log("crash report: the program ends during a send");
 }
 
 bool wait_sends(double seconds) {

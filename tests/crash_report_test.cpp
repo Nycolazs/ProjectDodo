@@ -1,7 +1,9 @@
 // Crash reports (runtime/src/crash_report.cpp): what is scrubbed, what the report holds and how big it gets, the daily
 // limit, what is decided at start and what sending does with the marker. The sender is a fake: never the network.
+#include <cctype>
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -98,13 +100,31 @@ static void crash_writes_marker() {
     cr::arm(u8(d), u8(d / "nx.log"), "v9.9.9", true);
     cr::note_line("config: 12 settings");
     CHECK(!fs::exists(d / cr::kMarkerFile));
-    cr::note_line("CRASH: signal 11 at acnh+1f00 (?), data address 0");
+    // As long as log()'s buffer (2048, its end cut by vsnprintf inside an "é"), with a newline in it.
+    std::string line = "CRASH: x\nyz ";
+    while (line.size() < 2045) line += "\xc3\xa9";
+    line += "\xc3";
+    CHECK((static_cast<unsigned char>(line.back()) & 0xC0) == 0xC0);  // half a character at the end
+    cr::note_line(line.c_str());
     cr::note_line("FATAL: a second one");
     cr::Marker m;
     CHECK(cr::parse_marker(read(d / cr::kMarkerFile), m));
-    CHECK(m.signature == "CRASH: signal 11 at acnh+1f00 (?), data address 0");
+    std::string want = line.substr(0, 2046);
+    want[8] = ' ';
+    CHECK(m.signature == want);  // whole, but never half a character
+    CHECK(cr::valid_utf8(m.signature) == m.signature);
     CHECK(m.kind == "crash" && m.version == "v9.9.9" && m.log == u8(d / "nx.log"));
     CHECK(m.attempts == 0 && m.sending == 0 && !m.consent && m.time > 0);
+    // The log has the line as log() wrote it (its newline a space as the log's own lines are split): found.
+    std::string logged = line;
+    logged[8] = ' ';
+    put(d / "nx.log", "a\n" + logged + "\n  host #0 acnh+10\n");
+    std::string name;
+    const std::string text = cr::read_crash_log(m, name);
+    CHECK(name == "nx.log");
+    cr::ReportInput in;
+    in.marker = m, in.log_name = name, in.log_text = text;
+    CHECK(has(cr::build_report(in, {}).text, "Stack:\n  host #0 acnh+10\n"));
     fs::remove_all(d);
 }
 
@@ -131,10 +151,17 @@ static void scrub_paths() {
     CHECK(s("host alice-pc ready, by alice.", ctx) == "host <user>-pc ready, by <user>.");
     CHECK(s("malice and alicex stay", ctx) == "malice and alicex stay");
     CHECK(s("ALICE logged", ctx) == "<user> logged");
-    // A short name is not looked for alone (it would hit ordinary words), only in paths.
+    // Removable drives: /media/<user>, /run/media/<user>.
+    CHECK(s("game folder /media/zoe/USB/acnh") == "game folder /media/<user>/USB/acnh");
+    CHECK(s("game folder /run/media/zoe/USB/acnh") == "game folder /run/media/<user>/USB/acnh");
+    CHECK(s("/home/al/x and /media/jo/y") == "/home/<user>/x and /media/<user>/y");  // short names too
+    // A short name is not looked for alone (it would hit ordinary words), only as a part of a path.
     cr::ScrubContext short_name;
     short_name.users = {"al"};
     CHECK(s("all al ok", short_name) == "all al ok");
+    CHECK(s("from /mnt/al/games and D:\\al\\acnh, /mnt/alx/y", short_name) ==
+          "from /mnt/<user>/games and D:\\<user>\\acnh, /mnt/alx/y");
+    CHECK(s("C:\\Users\\Al\\AppData", short_name) == "C:\\Users\\<user>\\AppData");
     // A home folder directly under the root (Android's HOME=/data) is no user's.
     cr::ScrubContext root_home;
     root_home.homes = {"/data"};
@@ -187,13 +214,123 @@ static void scrub_names() {
     CHECK(s("ldn: address test: island \"Pallet\" answered from 10.0.0.2 in 5 ms") ==
           "ldn: address test: island \"<island>\" answered from <ip> in 5 ms");
     CHECK(s("rustendo: signed in as Nook123") == "rustendo: signed in as <user>");
-    CHECK(s("olsc: Island Backup saved as Pallet 2026-12-01") == "olsc: Island Backup saved as <island>");
+    CHECK(s("olsc: Island Backup saved as Pallet 2026-12-01") == "olsc: Island Backup saved as <backup>");
     CHECK(s("save_profiles: activated profile Pallet") == "save_profiles: activated profile <profile>");
     CHECK(s("save_profiles: the save in play is profile Pallet's") == "save_profiles: the save in play is profile <profile>'s");
     CHECK(s("save_profiles: it has its own profile, Pallet") == "save_profiles: it has its own profile, <profile>");
     CHECK(s("ldn:   user config 4142434445") == "");
     CHECK(s("game: the player name is X\nok") == "ok");
     CHECK(s("line\r\nnext\r\n") == "line\r\nnext\r\n");
+}
+
+// Every line of runtime/src that prints a name, with its format string as it is there (grep 'log(' for nickname,
+// island, backup, user, profile, account): the name never comes out, whatever it is.
+static std::string fmt(const char* f, ...) {
+    char b[2048];
+    va_list a;
+    va_start(a, f);
+    std::vsnprintf(b, sizeof b, f, a);
+    va_end(a);
+    return b;
+}
+
+static void scrub_runtime_lines() {
+    const char* const nick = "Zelphine";
+    const char* const backup = "Zorbaville 1a2b3c4d/2026-12-01 10-20-30";  // saves.cpp: "<island> <hash>/<file>"
+    const char* const island = "Zorbaville";
+    const char* const lines[][2] = {
+        // users.cpp, svc_account.cpp, svc_am.cpp: the players' nicknames
+        {"users: %s %s", nullptr},
+        {"users: created user %s %s", nullptr},
+        {"account: preselected user %s", nick},
+        {"am: playerSelect UserCreator -> %s", nick},
+        {"am: playerSelect UserSelector -> %s", nick},
+        // saves.cpp: the backups, in their island's folder
+        {"saves: backup %s", backup},
+        {"saves: cannot move the backup %s into its island folder", backup},
+        // hle_olsc.cpp: the Island Backups
+        {"olsc: Island Backup saved as %s", backup},
+        {"olsc: restored the Island Backup %s", backup},
+        {"olsc: Island Backup %s stored on Rustendo (%zu KB)", backup},
+        // ldn_lan.cpp: the island in a LAN session
+        {"ldn: address test: island \"%s\" answered from %s in %lld ms", island},
+        // rustendo_client.cpp: the account's name
+        {"rustendo: signed in as %s", nick},
+    };
+    for (const auto& l : lines) {
+        std::string line;
+        const std::string f = l[0];
+        if (!l[1]) line = fmt(l[0], "0123456789abcdef0123456789abcdef", nick);
+        else if (has(f, "%zu")) line = fmt(l[0], l[1], size_t(42));
+        else if (has(f, "%lld")) line = fmt(l[0], l[1], "10.0.0.2", 5ll);
+        else line = fmt(l[0], l[1]);
+        const std::string out = s(line + "\n");
+        CHECK(!has(out, "Zelphine") && !has(out, "Zorbaville") && !has(out, "1a2b3c4d"));
+        if (has(out, "Zelphine") || has(out, "Zorbaville")) std::printf("  leaked: %s", out.c_str());
+    }
+    // With an error after the name.
+    CHECK(s(fmt("olsc: cannot restore the Island Backup %s: %s", backup, "no such file")) ==
+          "olsc: cannot restore the Island Backup <backup>: no such file");
+    CHECK(s(fmt("olsc: cannot zip the Island Backup %s for Rustendo: %s", backup, "disk full")) ==
+          "olsc: cannot zip the Island Backup <backup> for Rustendo: disk full");
+    CHECK(s(fmt("olsc: Island Backup %s stored on Rustendo (%zu KB)", backup, size_t(42))) ==
+          "olsc: Island Backup <backup> stored on Rustendo (42 KB)");
+    CHECK(s(fmt("saves: cannot move the backup %s into its island folder", ("/x/" + std::string(backup)).c_str())) ==
+          "saves: cannot move the backup <backup> into its island folder");
+    CHECK(s(fmt("am: playerSelect UserSelector -> %s", nick)) == "am: playerSelect UserSelector -> <player>");
+    CHECK(s(fmt("am: playerSelect UserCreator -> %s", "no room (8 users)")) ==
+          "am: playerSelect UserCreator -> <player>");
+    // The same lines with no name in them stay as they are.
+    for (const char* kept : {"olsc: Island Backup not stored on Rustendo (timeout): retried at the next boot",
+                             "olsc: cannot restore the Island Backup from Rustendo: 404",
+                             "olsc: restored the Island Backup from Rustendo",
+                             "olsc: cannot back up the island: disk full"})
+        CHECK(s(kept) == kept);
+    // games/acnh/online.cpp: the Dodo Code, quoted.
+    CHECK(s(fmt("online: %s, gate %d, %d of %d players, code '%s'", "hosting", 1, 2, 8, "HQ4XW")) ==
+          "online: hosting, gate 1, 2 of 8 players, code '<dodo>'");
+    CHECK(s(fmt("online: %s, gate %d, %d of %d players, code '%s'", "home", 0, 1, 8, "")) ==
+          "online: home, gate 0, 1 of 8 players, code ''");
+}
+
+// The names this game folder knows, wherever a line prints them (one no rule above knows of).
+static void scrub_known_names() {
+    const fs::path d = temp_dir("names");
+    put(d / "users.txt", "0123456789abcdef0123456789abcdef Zelphine\n"
+                         "fedcba9876543210fedcba9876543210 Bo\n"
+                         "00000000000000000000000000000001 Player\n");
+    fs::create_directories(d / "user" / "backups" / "Zorbaville 1a2b3c4d" / "2026-12-01 10-20-30");
+    fs::create_directories(d / "user" / "backups" / "Pallet Town 99887766");
+    fs::create_directories(d / "user" / "backups" / "con_ 0badf00d");  // a reserved name, made safe
+    fs::create_directories(d / "user" / "backups" / "Unnamed island 00000000");
+    fs::create_directories(d / "user" / "device_save");
+    // landname.dat: UTF-16LE, "Café" (the save in play may have no backup yet).
+    put(d / "user" / "device_save" / "landname.dat", std::string("C\0a\0f\0\xe9\0\0\0", 10));
+    put(d / "rustendo_network_account.json", "{\"access_token\":\"x\",\"username\":\"nook_fan42\",\"friend_code\":\"1\"}");
+    cr::ScrubContext ctx;
+    cr::collect_names(u8(d), ctx);
+    auto known = [&](const std::string& n, const std::string& with) {
+        for (const auto& [name, w] : ctx.names)
+            if (name == n && w == with) return true;
+        return false;
+    };
+    CHECK(known("Zelphine", "<player>") && known("Bo", "<player>"));
+    CHECK(known("Zorbaville", "<island>") && known("Pallet Town", "<island>") && known("con", "<island>"));
+    CHECK(known("Caf\xc3\xa9", "<island>") && known("nook_fan42", "<user>"));
+    CHECK(!known("Player", "<player>") && !known("Unnamed island", "<island>"));  // the defaults: no one's
+    CHECK(s("game: welcome back to Zorbaville, ZELPHINE!", ctx) == "game: welcome back to <island>, <player>!");
+    CHECK(s("x: Pallet Town and Pallet, Caf\xc3\xa9 Bo", ctx) == "x: <island> and Pallet, <island> <player>");
+    CHECK(s("friend nook_fan42 joined", ctx) == "friend <user> joined");
+    CHECK(s("Bob booked a boat", ctx) == "Bob booked a boat");  // a short name only as a word
+    CHECK(s("input: player 1: Xbox pad", ctx) == "input: player 1: Xbox pad");
+    // check() collects them itself.
+    put(d / "nx.log", "game: welcome to Zorbaville\nCRASH: signal 11 at acnh+10\n");
+    cr::Marker m;
+    m.kind = "crash", m.signature = "CRASH: signal 11 at acnh+10", m.log = u8(d / "nx.log"), m.time = 1765000000;
+    put(d / cr::kMarkerFile, cr::format_marker(m));
+    const cr::Pending p = cr::check(u8(d), cr::Policy::Ask, true, 1765000060);
+    CHECK(p.action == cr::Action::Ask && has(p.report.text, "welcome to <island>") && !has(p.report.text, "Zorbaville"));
+    fs::remove_all(d);
 }
 
 static void scrub_blobs() {
@@ -296,6 +433,108 @@ static void utf8_cuts() {
     CHECK(cr::utf8_cut("a\xe2\x82\xac" "b", 4) == "a\xe2\x82\xac");
 }
 
+// Enough of a JSON parser to tell valid from not (RFC 8259), strings in valid UTF-8.
+struct Json {
+    const std::string& t;
+    size_t i = 0;
+    void ws() {
+        while (i < t.size() && std::strchr(" \t\r\n", t[i])) i++;
+    }
+    bool lit(const char* w) {
+        const size_t n = std::strlen(w);
+        if (t.compare(i, n, w) != 0) return false;
+        return i += n, true;
+    }
+    bool str() {
+        if (i >= t.size() || t[i] != '"') return false;
+        const size_t start = ++i;
+        while (i < t.size() && t[i] != '"') {
+            const unsigned char c = static_cast<unsigned char>(t[i]);
+            if (c < 0x20) return false;
+            if (c == '\\') {
+                if (++i >= t.size() || !std::strchr("\"\\/bfnrtu", t[i])) return false;
+                if (t[i] == 'u')
+                    for (int k = 0; k < 4; k++)
+                        if (++i >= t.size() || !std::isxdigit(static_cast<unsigned char>(t[i]))) return false;
+            }
+            i++;
+        }
+        if (i >= t.size()) return false;
+        const std::string body = t.substr(start, i - start);
+        i++;
+        return cr::valid_utf8(body) == body;
+    }
+    bool num() {
+        const size_t s0 = i;
+        if (i < t.size() && t[i] == '-') i++;
+        while (i < t.size() && (std::isdigit(static_cast<unsigned char>(t[i])) || std::strchr(".eE+-", t[i]))) i++;
+        return i > s0;
+    }
+    bool value() {
+        ws();
+        if (i >= t.size()) return false;
+        bool ok;
+        if (t[i] == '{') {
+            i++, ws();
+            ok = true;
+            if (t[i] == '}') i++;
+            else {
+                for (;;) {
+                    ws();
+                    if (!str()) return false;
+                    ws();
+                    if (!lit(":") || !value()) return false;
+                    ws();
+                    if (lit(",")) continue;
+                    if (!lit("}")) return false;
+                    break;
+                }
+            }
+        } else if (t[i] == '[') {
+            i++, ws();
+            ok = true;
+            if (t[i] == ']') i++;
+            else {
+                for (;;) {
+                    if (!value()) return false;
+                    ws();
+                    if (lit(",")) continue;
+                    if (!lit("]")) return false;
+                    break;
+                }
+            }
+        } else if (t[i] == '"') ok = str();
+        else ok = lit("true") || lit("false") || lit("null") || num();
+        ws();
+        return ok;
+    }
+    static bool valid(const std::string& t) {
+        Json j{t};
+        return j.value() && j.i == t.size();
+    }
+};
+
+static void json_always_valid() {
+    CHECK(Json::valid("{\"a\":[1,\"x\\n\"],\"b\":{}}") && !Json::valid("{\"a\":\"\n\"}") && !Json::valid("{\"a\":\"\xff\"}"));
+    // A summary cut at kMaxEmbedChars inside every width of character; quotes, backslashes, control and invalid
+    // bytes around it.
+    for (const char* ch : {"\xc3\xa9", "\xe2\x82\xac", "\xf0\x9f\xa6\xa4", "\"", "\\", "\x01", "\xff", "\xc3"}) {
+        for (size_t pad = 0; pad < 4; pad++) {
+            cr::ReportInput in = input("x\n");
+            in.marker.signature = "FATAL: " + std::string(1500 - 60 - pad, 'q');
+            for (int k = 0; k < 200; k++) in.marker.signature += ch;
+            in.system.platform = std::string("Linux \"x\" ") + ch;
+            const cr::Report r = cr::build_report(in, {});
+            CHECK(r.summary.size() <= cr::kMaxEmbedChars);
+            CHECK(cr::valid_utf8(r.summary) == r.summary && cr::valid_utf8(r.text) == r.text);
+            CHECK(Json::valid(r.payload_json));
+        }
+    }
+    CHECK(cr::valid_utf8("a\xff\xc3\xa9\xc3") == "a?\xc3\xa9?");
+    CHECK(cr::valid_utf8("\xed\xa0\x80") == "???");  // a surrogate
+    CHECK(cr::valid_utf8("\xf0\x9f\xa6\xa4") == "\xf0\x9f\xa6\xa4");
+}
+
 static void video_section() {
     CHECK(cr::video_settings("[video]\nmode = handheld\n[audio]\nvolume = 3\n") == "video.mode = handheld\n");
     CHECK(cr::video_settings("video.fsr = 1\n") == "video.fsr = 1\n");
@@ -340,15 +579,16 @@ static void daily_limit() {
 static void decisions() {
     using cr::Action;
     using cr::Policy;
-    CHECK(cr::decide(false, Policy::Always, true, true, false, 0) == Action::None);  // no address: inert
-    CHECK(cr::decide(true, Policy::Ask, false, false, false, 0) == Action::None);    // no crash
-    CHECK(cr::decide(true, Policy::Ask, true, false, true, 0) == Action::None);      // being sent elsewhere
-    CHECK(cr::decide(true, Policy::Ask, true, false, false, 0) == Action::Ask);
-    CHECK(cr::decide(true, Policy::Always, true, false, false, 0) == Action::Send);
-    CHECK(cr::decide(true, Policy::Ask, true, true, false, 0) == Action::Send);  // a retry the player agreed to
-    CHECK(cr::decide(true, Policy::Never, true, true, false, 0) == Action::Drop);
-    CHECK(cr::decide(true, Policy::Always, true, false, false, cr::kMaxPerDay) == Action::Drop);
-    CHECK(cr::decide(true, Policy::Ask, true, false, false, cr::kMaxPerDay - 1) == Action::Ask);
+    CHECK(cr::decide(false, Policy::Always, true, true, false, false, 0) == Action::None);  // no address: inert
+    CHECK(cr::decide(true, Policy::Ask, false, false, false, false, 0) == Action::None);    // no crash
+    CHECK(cr::decide(true, Policy::Ask, true, false, true, false, 0) == Action::None);      // being sent elsewhere
+    CHECK(cr::decide(true, Policy::Ask, true, false, false, false, 0) == Action::Ask);
+    CHECK(cr::decide(true, Policy::Always, true, false, false, false, 0) == Action::Send);
+    CHECK(cr::decide(true, Policy::Ask, true, true, false, false, 0) == Action::Send);  // a retry the player agreed to
+    CHECK(cr::decide(true, Policy::Always, true, true, false, true, 0) == Action::Drop);  // it may have arrived
+    CHECK(cr::decide(true, Policy::Never, true, true, false, false, 0) == Action::Drop);
+    CHECK(cr::decide(true, Policy::Always, true, false, false, false, cr::kMaxPerDay) == Action::Drop);
+    CHECK(cr::decide(true, Policy::Ask, true, false, false, false, cr::kMaxPerDay - 1) == Action::Ask);
 }
 
 // ---- the flow, with a fake sender ----
@@ -440,6 +680,15 @@ static void flow_never_and_always() {
     fs::remove_all(d), fs::remove_all(a);
 }
 
+// The report's text in a multipart body (between the file part's header and the closing boundary).
+static std::string read_text_of(const std::string& body) {
+    const std::string mark = "Content-Type: text/plain; charset=utf-8\r\n\r\n";
+    const size_t a = body.find(mark);
+    if (a == std::string::npos) return "\x01never";
+    const size_t b = body.rfind("\r\n--");
+    return body.substr(a + mark.size(), b - a - mark.size());
+}
+
 static void flow_retry_once() {
     const int64_t now = 1765000000;
     const fs::path d = crashed_folder("retry", now - 60);
@@ -450,14 +699,31 @@ static void flow_retry_once() {
     CHECK(fs::exists(d / cr::kMarkerFile));
     cr::Marker m = marker_in(d);
     CHECK(m.attempts == 1 && m.sending == 0 && m.consent);
-    // The next start: no question again, the player said Send.
-    p = cr::check(u8(d), cr::Policy::Ask, true, now + 100);
+    // What the player saw, stored beside the marker.
+    CHECK(read(d / cr::kTextFile) == p.report.text && read(d / cr::kPayloadFile) == p.report.payload_json);
+    const std::string first_body = f.body;
+    // The logs rotated since (two starts): the retry still sends the same report, not one built again.
+    put(d / "nx.log", "another session\n");
+    fs::remove(d / "nx.log.prev");
+    p = cr::check(u8(d), cr::Policy::Ask, true, now + 100);  // no question again, the player said Send
     CHECK(p.action == cr::Action::Send);
+    CHECK(has(p.report.text, "  host #0 acnh+10") && !has(p.report.text, "another session"));
     f.status = 500;
     CHECK(!cr::send(u8(d), p, kFakeUrl, f.fn(), now + 100));
-    CHECK(f.calls == 2 && !fs::exists(d / cr::kMarkerFile));  // dropped after the second try
+    CHECK(f.calls == 2 && has(f.body, read_text_of(first_body)));
+    CHECK(!fs::exists(d / cr::kMarkerFile));  // dropped after the second try, and its report with it
+    CHECK(!fs::exists(d / cr::kTextFile) && !fs::exists(d / cr::kPayloadFile));
     CHECK(!fs::exists(d / cr::kSentFile));
-    fs::remove_all(d);
+    // The stored report gone (removed by hand): not sent, never built again.
+    const fs::path e = crashed_folder("retry2", now - 60);
+    FakeSender g;
+    g.status = 0;
+    cr::Pending q = cr::check(u8(e), cr::Policy::Ask, true, now);
+    CHECK(!cr::send(u8(e), q, kFakeUrl, g.fn(), now));
+    fs::remove(e / cr::kTextFile);
+    CHECK(cr::check(u8(e), cr::Policy::Ask, true, now + 100).action == cr::Action::Drop);
+    CHECK(!fs::exists(e / cr::kMarkerFile) && !fs::exists(e / cr::kPayloadFile));
+    fs::remove_all(d), fs::remove_all(e);
 }
 
 static void flow_in_progress() {
@@ -467,9 +733,28 @@ static void flow_in_progress() {
     m.sending = now - 10, m.attempts = 1;
     put(d / cr::kMarkerFile, cr::format_marker(m));
     CHECK(cr::check(u8(d), cr::Policy::Always, true, now).action == cr::Action::None);  // the launcher sends it
-    // Claimed long ago and never finished (the program was closed): tried again.
-    CHECK(cr::check(u8(d), cr::Policy::Always, true, now + cr::kSendingStale + 1).action == cr::Action::Send);
-    fs::remove_all(d);
+    // Claimed long ago and never finished (the program was closed during it): it may have arrived, so it is dropped,
+    // never sent twice.
+    put(d / cr::kTextFile, "stored");
+    put(d / cr::kPayloadFile, "{}");
+    CHECK(cr::check(u8(d), cr::Policy::Always, true, now + cr::kSendingStale + 1).action == cr::Action::Drop);
+    CHECK(!fs::exists(d / cr::kMarkerFile) && !fs::exists(d / cr::kTextFile) && !fs::exists(d / cr::kPayloadFile));
+    // A send that the player agreed to, cut short by the game's end: the same.
+    const fs::path e = crashed_folder("progress2", now - 60);
+    const cr::Pending p = cr::check(u8(e), cr::Policy::Ask, true, now);
+    cr::Sender never_returns = [&](const std::string&, const std::string&, const std::string&) {
+        // The process ends here: what is on disk is what the next start sees.
+        const cr::Marker during = marker_in(e);
+        CHECK(during.consent && during.sending == now && fs::exists(e / cr::kTextFile));
+        put(e / "snapshot", read(e / cr::kMarkerFile));
+        return cr::SendResult{204, {}};
+    };
+    cr::send(u8(e), p, kFakeUrl, never_returns, now);
+    put(e / cr::kMarkerFile, read(e / "snapshot"));  // as if the send never came back
+    CHECK(cr::check(u8(e), cr::Policy::Always, true, now + 10).action == cr::Action::None);  // maybe still going
+    CHECK(cr::check(u8(e), cr::Policy::Always, true, now + cr::kSendingStale).action == cr::Action::Drop);
+    CHECK(!fs::exists(e / cr::kMarkerFile));
+    fs::remove_all(d), fs::remove_all(e);
 }
 
 static void flow_daily_limit() {
@@ -507,6 +792,7 @@ static void flow_async() {
     CHECK(cr::wait_sends(10));
     CHECK(f.calls == 1 && !fs::exists(d / cr::kMarkerFile));
     CHECK(cr::wait_sends(0));  // none running
+    cr::wait_sends_at_exit();  // none running: returns at once
     fs::remove_all(d);
 }
 
@@ -534,10 +820,13 @@ int main() {
     scrub_addresses();
     scrub_codes();
     scrub_names();
+    scrub_runtime_lines();
+    scrub_known_names();
     scrub_blobs();
     report_contents();
     report_size_cap();
     utf8_cuts();
+    json_always_valid();
     video_section();
     picks_the_log();
     daily_limit();

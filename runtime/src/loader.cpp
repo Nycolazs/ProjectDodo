@@ -134,14 +134,12 @@ void log(const char* fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
-    bool now;
+    bool now, crash = false;
     {
         std::lock_guard lk(g_log_lock);
         open_log();
-        if (std::strncmp(buf, "CRASH", 5) == 0 || std::strncmp(buf, "FATAL", 5) == 0 || std::strstr(buf, "GPU hang")) {
-            g_log_sync = true;
-            crash_report::note_line(buf);  // the first of them writes the crash marker
-        }
+        if (std::strncmp(buf, "CRASH", 5) == 0 || std::strncmp(buf, "FATAL", 5) == 0 || std::strstr(buf, "GPU hang"))
+            g_log_sync = true, crash = true;
         g_pending += buf;
         g_pending += '\n';
         now = g_log_sync;
@@ -160,6 +158,7 @@ void log(const char* fmt, ...) {
     }
     if (now) log_flush();
     else g_log_cv.notify_one();
+    if (crash) crash_report::note_line(buf);  // the line on disk first; the first of them writes the crash marker
 }
 
 void fatal(const char* fmt, ...) {

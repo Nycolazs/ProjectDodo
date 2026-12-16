@@ -7,8 +7,9 @@
 //   - at the next start, check() reads it and decides (crash.report in config.ini: ask, always or never; at most
 //     kMaxPerDay reports a day) and builds the report: version, system, GPU, the [video] settings, the crash's lines
 //     and the end of the log that holds it, scrubbed of anything personal (scrub) and kept under kMaxReportBytes;
-//   - send() posts it (multipart/form-data: a short embed and the report as a .txt) with the Sender it is given, and
-//     removes the marker; a failed send keeps it for one more try.
+//   - send() stores the report beside the marker, posts it (multipart/form-data: a short embed and the report as a
+//     .txt) with the Sender it is given, and removes the marker; a failed send keeps it for one more try, which sends
+//     the stored report; a send the program's end cut short may have arrived and is never sent again.
 // Nothing here knows the address: crash_report_net.cpp holds it (NX_CRASH_REPORT_URL, empty: the feature is inert)
 // and the HTTPS client. Tests use a fake Sender and never the network.
 #pragma once
@@ -18,6 +19,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace nx::crash_report {
@@ -25,9 +27,15 @@ namespace nx::crash_report {
 constexpr const char* kConfigKey = "crash.report";      // config.ini: [crash] report = ask | always | never
 constexpr const char* kMarkerFile = "crash_report.marker";  // in the data folder
 constexpr const char* kSentFile = "crash_report.sent";      // when the last reports went (unix seconds, one a line)
+// The report as the player saw it, written when it is sent: a retry sends these, never a report built again.
+constexpr const char* kTextFile = "crash_report.txt";
+constexpr const char* kPayloadFile = "crash_report.json";
 constexpr int kMaxPerDay = 5;           // reports sent in any 24 hours
 constexpr int kMaxAttempts = 2;         // a failed send is tried once more, at the next start
-constexpr int64_t kSendingStale = 300;  // a send claimed this long ago and never finished: tried again
+constexpr int kSendSeconds = 30;        // the post's time limit
+// A send claimed this long ago that never said how it ended (the program was closed during it): it may have arrived,
+// so it is dropped, never sent again. Younger: another program is sending it now.
+constexpr int64_t kSendingStale = 2 * kSendSeconds;
 constexpr size_t kLogLines = 400;
 constexpr size_t kMaxReportBytes = 1000 * 1000;
 constexpr size_t kMaxEmbedChars = 1500;
@@ -65,8 +73,15 @@ void note_line(const char* line);
 struct ScrubContext {
     std::vector<std::string> homes;  // home folders ("/home/alice", "C:\\Users\\Alice")
     std::vector<std::string> users;  // user names ("alice")
+    // Names known to this game folder and what replaces them: islands (<island>), players (<player>), the Rustendo
+    // account (<user>). Replaced wherever they stand, whatever line prints them.
+    std::vector<std::pair<std::string, std::string>> names;
 };
 ScrubContext scrub_context_from_env();  // HOME, USERPROFILE, USER, USERNAME, LOGNAME
+// The names the game folder knows, added to ctx.names: the players' nicknames (users.txt), the islands' names (the
+// saves' landname.dat, the backup folders under user/backups), the Rustendo account's user name. Read here only to be
+// taken out; none of these files is ever sent.
+void collect_names(const std::string& data_dir, ScrubContext& ctx);
 // The text with the user's name in paths (and alone) as <user>, e-mail addresses, IP addresses, Dodo Codes and
 // friend codes replaced, long hex dumps shortened, and the lines that may carry names (Discord Rich Presence, the
 // island's, the players', accounts') dropped or with the name replaced.
@@ -94,6 +109,7 @@ struct Report {
 Report build_report(const ReportInput& in, const ScrubContext& ctx);
 std::string video_settings(const std::string& config_ini);  // "video.key = value" lines
 std::string utf8_cut(const std::string& s, size_t max_bytes);  // at most max_bytes, never inside a character
+std::string valid_utf8(const std::string& s);                  // invalid bytes as '?': the JSON is always valid
 // The log that holds the marker's crash: its own file, else the one the next start renamed to .prev. `name` gets the
 // file's name; "" when neither has the crash line.
 std::string read_crash_log(const Marker& m, std::string& name);
@@ -105,7 +121,9 @@ int sent_in_last_day(const std::vector<int64_t>& times, int64_t now);
 
 enum class Action { None, Ask, Send, Drop };
 // enabled: an address is compiled in. in_progress: another process sends it now.
-Action decide(bool enabled, Policy policy, bool has_marker, bool consented, bool in_progress, int sent_last_day);
+// maybe_delivered: a send was claimed and never said how it ended (dropped, never sent twice).
+Action decide(bool enabled, Policy policy, bool has_marker, bool consented, bool in_progress, bool maybe_delivered,
+              int sent_last_day);
 
 // ---- sending ----------------------------------------------------------------------------------------------------
 
@@ -122,7 +140,8 @@ struct Pending {
     Marker marker;
     Report report;  // for Ask and Send
 };
-// At start: the marker in data_dir, what to do with it (Drop: done here) and, to ask or send, the report.
+// At start: the marker in data_dir, what to do with it (Drop: done here) and, to ask or send, the report (a retry: the
+// one stored when the player said Send).
 Pending check(const std::string& data_dir, Policy policy, bool enabled, int64_t now);
 // The player's answer to Ask: Don't send removes the marker. (Send: send or send_async.)
 void dismiss(const std::string& data_dir, const Marker& m);
@@ -131,6 +150,8 @@ bool send(const std::string& data_dir, const Pending& p, const std::string& url,
 // send() on a thread of its own; wait_sends gives running ones up to `seconds` to finish (a program about to exit).
 void send_async(const std::string& data_dir, const Pending& p, const std::string& url, const Sender& sender);
 bool wait_sends(double seconds);
+// A program's normal end (not a crash): a report being sent gets up to 5 s more (platform exit_process).
+void wait_sends_at_exit();
 
 int64_t now_unix();
 
@@ -138,5 +159,7 @@ int64_t now_unix();
 bool enabled();
 const std::string& url();
 Sender https_sender();
+// At start: the HTTPS client's temporary files that a program closed during a request left behind (rustendo_http).
+void remove_stale_temp_files();
 
 }  // namespace nx::crash_report
