@@ -15,11 +15,12 @@ struct HttpResponse {
     std::string error;
 };
 
-// GET or POST. headers: name -> value. body empty => GET.
+// GET or POST. headers: name -> value. body empty => GET. url_secret: the address is a key itself (the crash reports'
+// webhook): handed to curl in a file, not on its command line, which any process may list.
 HttpResponse http_request(const std::string& method, const std::string& url,
                           const std::map<std::string, std::string>& headers = {},
                           const std::string& body = "", const std::string& content_type = "",
-                          int max_seconds = 45);
+                          int max_seconds = 45, bool url_secret = false);
 
 // ---- rustendo_client.cpp's helpers, shared with rustendo.cpp -----------------------------------------------
 

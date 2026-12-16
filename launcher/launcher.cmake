@@ -23,6 +23,8 @@ add_executable(acnhrecomp_launcher WIN32
     runtime/src/rustendo_client.cpp
     runtime/src/rustendo.cpp
     runtime/src/rustendo_http.cpp
+    runtime/src/crash_report.cpp
+    runtime/src/crash_report_net.cpp
     launcher/save_log_stub.cpp
     runtime/src/ui/theme.cpp runtime/src/ui/i18n.cpp runtime/src/ui/ui_cjk_font.cpp runtime/src/app_icon.cpp
     $<$<PLATFORM_ID:Windows>:${CMAKE_SOURCE_DIR}/assets/acnhrecomp.rc>

@@ -138,10 +138,12 @@ int run_curl(const std::vector<std::string>& argv) {
 
 HttpResponse http_request(const std::string& method, const std::string& url,
                           const std::map<std::string, std::string>& headers, const std::string& body,
-                          const std::string& content_type, int max_seconds) {
+                          const std::string& content_type, int max_seconds, bool url_secret) {
     HttpResponse r;
 #if defined(__ANDROID__)
-    // No curl on a phone: HttpURLConnection (platform_android.cpp), with the same headers and body.
+    // No curl on a phone: HttpURLConnection (platform_android.cpp), with the same headers and body. No command line
+    // there to hide a secret address from.
+    (void)url_secret;
     std::vector<std::pair<std::string, std::string>> h(headers.begin(), headers.end());
     if (!content_type.empty()) h.emplace_back("Content-Type", content_type);
     if (!plat::https_request(method, url, h, body, r.status, r.body, r.error) && r.error.empty())
@@ -187,9 +189,28 @@ HttpResponse http_request(const std::string& method, const std::string& url,
         argv.push_back("--data-binary");
         argv.push_back("@" + body_path);
     }
-    argv.push_back(url);
+    // A secret address goes in a config file of its own (-K, owner-only as the others): url = "...", with \ and "
+    // escaped as that file's quoting wants.
+    const std::string url_path = url_secret ? temp_path("nx_http_url_") : std::string();
+    if (url_secret) {
+        std::string quoted;
+        for (char c : url) {
+            if (c == '\\' || c == '"') quoted += '\\';
+            if (c != '\n' && c != '\r') quoted += c;
+        }
+        if (!write_file(url_path, "url = \"" + quoted + "\"\n")) {
+            fs::remove(out_path, ec), fs::remove(hdr_path, ec), fs::remove(body_path, ec), fs::remove(req_hdr_path, ec);
+            r.error = "could not write the request";
+            return r;
+        }
+        argv.push_back("-K");
+        argv.push_back(url_path);
+    } else {
+        argv.push_back(url);
+    }
 
     const int exit_code = run_curl(argv);
+    if (url_secret) fs::remove(url_path, ec);
     r.body = read_file(out_path);
     r.status = status_from_headers(read_file(hdr_path));
     fs::remove(body_path, ec);

@@ -154,6 +154,28 @@ string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," hex "${hex}")
 file(WRITE "${NX_GEN_INC}/online_flow.tmp" "static const unsigned char kOnlineFlow[] = {${hex}};\n")
 configure_file("${NX_GEN_INC}/online_flow.tmp" "${NX_GEN_INC}/online_flow.inc" COPYONLY)
 
+# Crash reports (runtime/src/crash_report.h, README "Crash reports"): the Discord webhook they are posted to, given at
+# configure time, never in the source: -DNX_CRASH_REPORT_URL=..., else the environment variable of the same name (the
+# release build passes a repository secret). Empty: the feature is built but inert (no question, no setting, nothing
+# sent). It is the channel's key: never printed here, and only crash_report_net.cpp is built with it.
+set(NX_CRASH_REPORT_URL "" CACHE STRING "Crash reports' webhook (https; empty: no crash reports)")
+mark_as_advanced(NX_CRASH_REPORT_URL)
+set(NX_CRASH_URL "${NX_CRASH_REPORT_URL}")
+if(NX_CRASH_URL STREQUAL "" AND NOT "$ENV{NX_CRASH_REPORT_URL}" STREQUAL "")
+    set(NX_CRASH_URL "$ENV{NX_CRASH_REPORT_URL}")
+endif()
+if(NX_CRASH_URL MATCHES "^https://[A-Za-z0-9._~/:?=%-]+$")  # a webhook's characters: nothing to quote
+    set_source_files_properties(runtime/src/crash_report_net.cpp PROPERTIES
+                                COMPILE_DEFINITIONS "NX_CRASH_REPORT_URL=\"${NX_CRASH_URL}\"")
+    message(STATUS "Crash reports: on")
+else()
+    if(NOT NX_CRASH_URL STREQUAL "")
+        message(WARNING "NX_CRASH_REPORT_URL is not an https address of plain characters: crash reports are off")
+    endif()
+    message(STATUS "Crash reports: off (no NX_CRASH_REPORT_URL)")
+endif()
+unset(NX_CRASH_URL)
+
 # Unit tests of runtime pieces that build without the game (docs/nvn/WINDOWS-PLAN.md, "Test plan"): ctest.
 option(NX_TESTS "Build the standalone unit tests" OFF)
 include(FetchContent)
@@ -315,6 +337,14 @@ if(NX_TESTS AND NOT ANDROID)
     add_executable(discord_url_test tests/discord_url_test.cpp)
     target_include_directories(discord_url_test PRIVATE launcher)
     add_test(NAME discord_url COMMAND discord_url_test)
+    # Crash reports: scrubbing, the report, the limits and the decisions, with a fake sender (never the network).
+    add_executable(crash_report_test tests/crash_report_test.cpp runtime/src/crash_report.cpp)
+    target_include_directories(crash_report_test PRIVATE runtime/src)
+    if(NOT WIN32)
+        find_package(Threads REQUIRED)
+        target_link_libraries(crash_report_test PRIVATE Threads::Threads)
+    endif()
+    add_test(NAME crash_report COMMAND crash_report_test)
     # Needs the game's RomFS: run by hand, nookkit_test <data root>/extract/romfs. --selftest: made-up packs only.
     add_executable(nookkit_test tests/nookkit_test.cpp runtime/src/nookkit.cpp runtime/src/online_flows.cpp
         runtime/src/byml.cpp)
@@ -591,6 +621,8 @@ set(NX_RUNTIME_SOURCES
     runtime/src/detours.cpp
     runtime/src/loader.cpp
     runtime/src/bug_report.cpp
+    runtime/src/crash_report.cpp
+    runtime/src/crash_report_net.cpp
     runtime/src/memory.cpp
     runtime/src/kernel.cpp
     runtime/src/kernel_watch.cpp
