@@ -24,6 +24,9 @@ promised). The rules in `PORTING.md` apply as well.
 - [ ] **No game code inside a shared package.** A package that is published or shared holds the player alone. The
       game's code comes later from the game folder, as a module (PRX) the player loads at run time; until then a
       package with the game's code compiled in is built by each player for their own console only.
+- [ ] **Boot assets come from `tools/ps4/make_boot_assets.py`, not committed binaries.** The package's
+      `/app0/boot` (`background.rgba`, `font.bin`, `menu_font.bin`) is written by that script while the package is
+      made (`PORTING.md`, "PS4 boot screen assets"); no `.rgba` or `.bin` art, and no art from the game, is committed.
 - [ ] **Split into pull requests** that can each be reviewed on their own, for example: the toolchain and sysroot
       scripts; the platform files and the PS4 branches in `CMakeLists.txt`; the graphics driver; the packaging; the
       experimental workflow. Shared groundwork already in the tree (`NX_PLATFORM=ps4`, `ZSTD_NO_TRACE`,

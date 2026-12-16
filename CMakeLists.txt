@@ -305,6 +305,9 @@ if(NX_TESTS AND NOT ANDROID)
     if(Python3_Interpreter_FOUND)  # recomplauncher.json against the programs, settings and saves it names
         add_test(NAME recomplauncher COMMAND "${Python3_EXECUTABLE}" -I
                  "${CMAKE_SOURCE_DIR}/tests/recomplauncher_test.py" "${CMAKE_SOURCE_DIR}")
+        # the PS4 boot screen's pictures against its loaders (skipped without Pillow)
+        add_test(NAME ps4_boot_assets COMMAND "${Python3_EXECUTABLE}" -I
+                 "${CMAKE_SOURCE_DIR}/tests/ps4_boot_assets_test.py")
     endif()
     add_executable(shortcut_test tests/shortcut_test.cpp)
     target_include_directories(shortcut_test PRIVATE launcher runtime/src)

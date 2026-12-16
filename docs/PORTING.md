@@ -310,6 +310,30 @@ Until the game's code is loaded from the game folder (a module loaded at run tim
 built from their own game folder (`--gen-only`), and is never published or shared (the rules above). What the port
 must meet before it can be considered for merging is listed in [ps4-merge-checklist.md](ps4-merge-checklist.md).
 
+### PS4 boot screen assets
+
+The boot screen (`runtime/src/ps4/ps4_boot_draw.cpp`) and the L3 + R3 quick menu (`ps4_menu.cpp`) read three files
+from `/app0/boot`; without them the system splash stays and there is no menu. They are not committed:
+`tools/ps4/make_boot_assets.py` (Python 3 and Pillow) writes them from the emblem (`tools/make_emblem.py`'s dodo on
+the brand green) and Nunito Bold (`assets/fonts/Nunito-700.ttf`, SIL OFL 1.1); the same Pillow and FreeType give the
+same bytes. The packaging script calls it on its stage folder (the package's `/app0`) before it builds the package:
+
+```sh
+python3 -I tools/ps4/make_boot_assets.py --out "$STAGE/boot"
+```
+
+- `background.rgba`: 1920x1080, R G B A bytes, rows from the top, no header. The band the code draws in
+  (x 300..1620, y 600..830: the bar, the stage, the percentage, the credit) is left plain.
+- `font.bin`, `menu_font.bin`: "SMWF", cell_w and cell_h (u16 little-endian), first and count (u8), `count` advances
+  (u8), then `count` RGBA cells of cell_w x cell_h; characters 32..126, since the code walks its strings byte by
+  byte. `font.bin` (the boot texts and the menu's title) is drawn as it is: white with a dark outline.
+  `menu_font.bin` is plain white glyphs, coloured and shadowed by the menu; its 42 px cells fit the menu's rows.
+
+`--check DIR` checks three files against the loaders' rules (sizes, magic, the cell arithmetic, the layout's heights)
+and `--preview DIR` also writes `boot.png` and `fonts.png`, what the console would draw. `tests/ps4_boot_assets_test.py`
+(`python3 -I`, in `ctest`) checks a fresh set and that two runs give the same bytes.
+The package carries `assets/fonts/OFL-Nunito.txt` with the other licence texts.
+
 ## Known pitfalls on a console
 
 What we learned from the logs of a PS4 build that boots and plays the opening, then freezes.
