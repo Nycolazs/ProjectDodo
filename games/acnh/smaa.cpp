@@ -4,6 +4,10 @@
 // there, before the UI is drawn). Two detours turn 3.0.3's on: FilterAA's init makes the lookup textures, and before
 // each post-effect draw the type, enable and filter_aa are set again (the env files are applied again on every scene
 // change). Read at start: the textures are made once, at boot.
+// The draw runs for every post effects, and their config may be shared: SMAA is forced only on post effects whose own
+// FilterAA+0x988 is above 0 and whose FilterAA's init was seen (its lookup textures made), and the three fields are
+// put back after the draw, so nothing is left set for other users (smaa_scope.h). It was set for all, and never put
+// back, when the full-screen menus' animated backgrounds were seen black with SMAA on (#71).
 #include <cstdint>
 #include <string>
 
@@ -13,29 +17,44 @@
 #include "acnh_types.h"
 #include "config.h"
 #include "mods.h"
+#include "smaa_scope.h"
 
 namespace nx {
 
 namespace {
 
 constexpr uint64_t kFilterAAInit = 0x393b6e0, kPostEffectsDraw = 0x3939550;
-constexpr int32_t kSmaa = 2;
+
+SmaaScope g_scope;
 
 void filter_aa_init(CPU& c, uint64_t address, Fn original, int) {
+    const uint64_t self = c.x[0];  // the FilterAA (x0 is lost by the call)
     as<agl::FilterAAInit>(c.x[1])->smaa_textures = true;
     call_past_detour(c, address, original);
-    log("acnh: SMAA's lookup textures made");
+    g_scope.init_seen(self);
+    log("acnh: SMAA's lookup textures made (FilterAA at %#llx)", (unsigned long long)self);
 }
 
 void post_effects_draw(CPU& c, uint64_t address, Fn original, int) {
-    auto* p = as<agl::PostEffects>(c.x[0]);
-    p->aa.antialias_type = kSmaa, p->aa.enable = true, p->config->filter_aa = true;
-    static bool logged = false;
-    if (!logged) {
-        logged = true;
-        log("acnh: SMAA on (the game's own)%s", p->aa.param_988 > 0 ? "" : ", but FilterAA+0x988 is not above 0: no effect");
+    const uint64_t self = c.x[0];
+    auto* p = as<agl::PostEffects>(self);
+    const SmaaSkip skip = smaa_skip(p->config != nullptr, p->aa.param_988, g_scope.initialized(self));
+    bool full = false;
+    if (g_scope.first_seen(self, skip, &full)) {
+        const unsigned long long at = self;
+        if (skip == SmaaSkip::none) log("acnh: SMAA on (the game's own) for the post effects at %#llx", at);
+        else
+            log("acnh: SMAA left off for the post effects at %#llx: %s", at,
+                skip == SmaaSkip::no_config   ? "no config"
+                : skip == SmaaSkip::param_988 ? "its FilterAA+0x988 is not above 0"
+                                              : "its FilterAA's init was not seen");
+    } else if (full) {
+        log("acnh: SMAA: more post effects than are logged; the rest are not");
     }
+    if (skip != SmaaSkip::none) return call_past_detour(c, address, original);
+    const SmaaFields saved = smaa_force(*p);
     call_past_detour(c, address, original);
+    smaa_restore(*p, saved);
 }
 
 }  // namespace
