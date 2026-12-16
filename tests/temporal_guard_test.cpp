@@ -7,7 +7,13 @@
 
 #include "nvn_temporal_guard.h"
 
+using nx::nvn::fill_braces;
+using nx::nvn::kTemporalHangFrames;
 using nx::nvn::motion_slots_fit;
+using nx::nvn::temporal_hang_frame_gen;
+using nx::nvn::temporal_hang_in_window;
+using nx::nvn::temporal_hang_mode;
+using nx::nvn::temporal_hang_note;
 using nx::nvn::temporal_hang_tell;
 using nx::nvn::temporal_hang_turns_off;
 using nx::nvn::temporal_mode_runs;
@@ -51,7 +57,17 @@ void slots() {
 void hang_guard() {
     EXPECT(temporal_mode_runs("fsr") && temporal_mode_runs("dlaa") && temporal_mode_runs("dlss"));
     EXPECT(!temporal_mode_runs("off") && !temporal_mode_runs("") && !temporal_mode_runs("smaa"));
-    // #149: DLSS or FSR from config.ini, their pass had run: off for the next start.
+    // The window: DLSS's or FSR's first frames, from their first dispatch. #149 hung at its first or second frame.
+    EXPECT(!temporal_hang_in_window(false, 0, 0));                           // never dispatched (init, context)
+    EXPECT(!temporal_hang_in_window(false, 400, 401));
+    EXPECT(temporal_hang_in_window(true, 400, 400));
+    EXPECT(temporal_hang_in_window(true, 400, 402));                         // seen two submits late
+    EXPECT(temporal_hang_in_window(true, 400, 400 + 60));                    // the 2 s fence timeout at 30 fps
+    EXPECT(temporal_hang_in_window(true, 400, 400 + kTemporalHangFrames));
+    EXPECT(!temporal_hang_in_window(true, 400, 400 + kTemporalHangFrames + 1));
+    EXPECT(!temporal_hang_in_window(true, 400, 400 + 30 * 3600));            // a hang an hour later: not theirs
+    EXPECT(!temporal_hang_in_window(true, 400, 399));                        // a present before it (no wrap)
+    // #149: DLSS or FSR from config.ini, in their first frames: off for the next start.
     EXPECT(temporal_hang_turns_off("dlaa", true, false, nullptr));
     EXPECT(temporal_hang_turns_off("fsr", true, false, nullptr));
     EXPECT(temporal_hang_turns_off("fsr", true, false, "1"));
@@ -65,6 +81,15 @@ void hang_guard() {
     EXPECT(!temporal_hang_turns_off("dlaa", true, false, "0"));
     EXPECT(!temporal_hang_turns_off("fsr", true, false, "0"));
 
+    // The note: the mode, and frame generation when it went with it.
+    EXPECT(temporal_hang_note("dlaa", false) == "dlaa");
+    EXPECT(temporal_hang_note("fsr", true) == "fsr+fg");
+    EXPECT(temporal_hang_mode("fsr+fg") == "fsr" && temporal_hang_mode("dlaa") == "dlaa");
+    EXPECT(temporal_hang_frame_gen("fsr+fg") && temporal_hang_frame_gen("dlaa+fg"));
+    EXPECT(!temporal_hang_frame_gen("fsr") && !temporal_hang_frame_gen("+fg") && !temporal_hang_frame_gen(""));
+    EXPECT(temporal_hang_tell("dlaa+fg", "off"));
+    EXPECT(!temporal_hang_tell("dlaa+fg", "dlaa"));
+
     // The start after: told when it is off; not when chosen again meanwhile, nor without a note.
     EXPECT(temporal_hang_tell("dlaa", "off"));
     EXPECT(temporal_hang_tell("fsr", "off"));
@@ -72,6 +97,14 @@ void hang_guard() {
     EXPECT(!temporal_hang_tell("fsr", "dlaa"));
     EXPECT(!temporal_hang_tell("", "off"));
     EXPECT(!temporal_hang_tell("garbage", "off"));
+
+    // The message: its "{}" filled in order (the name, then the settings' translated paths).
+    EXPECT(fill_braces("{} off. {} turns it on.", {"NVIDIA DLSS", "Video > Anti-aliasing"}) ==
+           "NVIDIA DLSS off. Video > Anti-aliasing turns it on.");
+    EXPECT(fill_braces("{} e {} ligam. {}", {"V > A", "V > G", "x"}) == "V > A e V > G ligam. x");
+    EXPECT(fill_braces("{} only", {"a", "b", "c"}) == "a only");        // extra arguments unused
+    EXPECT(fill_braces("{} and {}", {"a"}) == "a and {}");              // missing ones left
+    EXPECT(fill_braces("{} x", {"{}"}) == "{} x");                      // an argument with braces is not filled again
 }
 
 }  // namespace

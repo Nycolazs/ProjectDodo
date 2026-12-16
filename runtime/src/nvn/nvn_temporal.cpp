@@ -1204,14 +1204,18 @@ void hang_notice() {
     static bool done = false;
     if (done) return;
     done = true;
-    const std::string hung = config_get("video.temporal_hang", "");
-    if (hung.empty()) return;
+    const std::string note = config_get("video.temporal_hang", "");
+    if (note.empty()) return;
     config_set("video.temporal_hang", "");
-    if (temporal_hang_tell(hung, config_get("video.temporal", "off"))) {
-        const char* name = ui::tr(hung == "fsr" ? "video.aa.fsr" : "video.aa.dlss");
-        ui::ui_notice(ui::trf("video.temporal_hang", name), 20.0f);
-        log("nvn/temporal: %s is off: the GPU hung with it last time (the settings' Anti-aliasing turns it back on; "
-            "NX_TAA_HANG_GUARD=0: never turned off)", name);
+    if (temporal_hang_tell(note, config_get("video.temporal", "off"))) {
+        const bool fg = temporal_hang_frame_gen(note);
+        const std::string name = ui::tr(temporal_hang_mode(note) == "fsr" ? "video.aa.fsr" : "video.aa.dlss");
+        const std::string video = std::string(ui::tr("tab.video")) + " > ";
+        ui::ui_notice(fill_braces(ui::tr(fg ? "video.temporal_hang.fg" : "video.temporal_hang"),
+                                  {name, video + ui::tr("video.aa"), video + ui::tr("video.framegen")}),
+                      20.0f);
+        log("nvn/temporal: %s%s off: the GPU hung with it last time (the settings turn it back on; "
+            "NX_TAA_HANG_GUARD=0: never turned off)", name.c_str(), fg ? " and AMD frame generation" : "");
     }
     config_save();
 }
@@ -1257,17 +1261,22 @@ void temporal_tonemap_done() {
 }
 
 namespace {
-// The temporal pass has run in this session (temporal_before_tonemap): a GPU hang may be its.
-std::atomic<bool> g_pass_ran{false};
+// The present of DLSS's or FSR's first frame in this session (dispatch done): a GPU hang soon after may be theirs
+// (temporal_hang_in_window).
+std::atomic<bool> g_first_ran{false};
+std::atomic<uint64_t> g_first_present{0};
 }  // namespace
 
 void temporal_gpu_hung() {
     const std::string mode = config_get("video.temporal", "off");
-    const bool running = temporal_on() && g_pass_ran.load(), env = config_env_override("NX_TEMPORAL") != nullptr;
-    if (!temporal_hang_turns_off(mode, running, env, std::getenv("NX_TAA_HANG_GUARD"))) return;
+    const bool fresh =
+        temporal_on() && temporal_hang_in_window(g_first_ran.load(), g_first_present.load(), g_replay_presents);
+    const bool env = config_env_override("NX_TEMPORAL") != nullptr;
+    if (!temporal_hang_turns_off(mode, fresh, env, std::getenv("NX_TAA_HANG_GUARD"))) return;
+    const bool fg = config_get("video.frame_gen", "off") == "fsr";  // it needs DLSS or FSR: off with them, and said
     config_set("video.temporal", "off");
-    config_set("video.temporal_hang", mode);
-    if (config_get("video.frame_gen", "off") == "fsr") config_set("video.frame_gen", "off");  // it needs DLSS or FSR
+    config_set("video.temporal_hang", temporal_hang_note(mode, fg));
+    if (fg) config_set("video.frame_gen", "off");
     log("nvn/temporal: video.temporal = %s turned off for the next start after this GPU hang (NX_TAA_HANG_GUARD=0: "
         "kept)", mode.c_str());
     config_save();
@@ -1283,7 +1292,6 @@ void temporal_before_tonemap(VkCommandBuffer cb, GpuImage& scene, const GpuImage
     // replay's calls on the recorder thread (NX_VK_DEFER), everything up to here goes in first, and the rest of this
     // pass in place, in order.
     VkDeferPause in_place;
-    g_pass_ran.store(true, std::memory_order_relaxed);
     g.redirect_from = g.redirect_to = nullptr;
     // Upscaling: the output at the tonemap's target's size (the scene's targets were made smaller, nvn_ultrawide.cpp).
     uint32_t dw = scene.width, dh = scene.height;
@@ -1444,6 +1452,7 @@ void temporal_before_tonemap(VkCommandBuffer cb, GpuImage& scene, const GpuImage
         return;
     }
     g.dispatched++;
+    if (!g_first_ran.load(std::memory_order_relaxed)) g_first_present = g_replay_presents, g_first_ran = true;
 
     // 3. Back into the scene, which the tonemap samples next.
     // DLAA's: RCAS (video.temporal_sharpness_pct, read live; 0 off). FSR sharpens inside.
