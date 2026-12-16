@@ -159,6 +159,7 @@ void hang_next_submit() {
         }
     }
     gpu_checkpoints_report();  // NX_GPU_CHECKPOINTS
+    temporal_gpu_hung();  // the next start without DLSS or FSR when they were running (nvn_temporal.cpp)
     std::fprintf(stderr, "nvn/vk: GPU hang (%s): stopping\n", why);
     _exit(4);
 }

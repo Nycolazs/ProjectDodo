@@ -32,9 +32,12 @@
 #include "kernel.h"
 #include "nvn_shaders.h"
 #include "nvn_temporal.h"
+#include "nvn_temporal_guard.h"
 #include "nvn_ultrawide.h"
 #include "nvn_vk.h"
 #include "platform.h"
+#include "ui/i18n.h"
+#include "ui/ui.h"
 #include <nx/runtime.h>
 
 #if defined(_WIN32) && (defined(NX_FFX) || defined(NX_DLSS))
@@ -1150,10 +1153,12 @@ void temporal_motion_draw(VkCommandBuffer cb, VkPipelineLayout layout, const Sha
             lo = uint32_t(counts[0]), hi = lo + uint32_t(std::max(1, counts[1])) - 1;
             key = mix(mix(key, lo), hi);
         }
-        const uint32_t range = hi - lo + 1, need = range * instances;
+        const uint32_t range = hi - lo + 1;
+        const uint64_t need = uint64_t(range) * instances;  // 64 bits (motion_slots_fit)
         if (!skinned && need > kObjectVertices) {  // the camera's motion is right for it
+            const uint32_t n = uint32_t(std::min<uint64_t>(need, UINT32_MAX));
             g_excluded.draws++, g_excluded.verts += need;
-            g_excluded.largest = std::max(g_excluded.largest, need), g_excluded.smallest = std::min(g_excluded.smallest, need);
+            g_excluded.largest = std::max(g_excluded.largest, n), g_excluded.smallest = std::min(g_excluded.smallest, n);
             goto push;
         }
         // A rigid mesh's copies by where their uniform blocks are (the order the game draws them in changes).
@@ -1163,12 +1168,12 @@ void temporal_motion_draw(VkCommandBuffer cb, VkPipelineLayout layout, const Sha
         if (!skinned) g_rigid.draws++;
         key = mix(key, om.ranks[key]++);  // the k-th draw of this shape this frame
         om.draws++;
-        if (need > ObjectMotion::kPerFrame - om.used) {
+        if (!motion_slots_fit(range, instances, om.used, ObjectMotion::kPerFrame)) {
             om.full++;
             goto push;
         }
         mp.write_off = 1 + om.half * ObjectMotion::kPerFrame + om.used;
-        om.used += need;
+        om.used += uint32_t(need);
         om.cur[key] = {mp.write_off, range, instances};
         if (auto it = om.prev.find(key); it != om.prev.end() && it->second.range == range && it->second.instances == instances)
             mp.read_off = it->second.offset, om.matched++, g_rigid.matched += skinned ? 0 : 1;
@@ -1192,9 +1197,30 @@ void temporal_device_ready() {
     if (temporal_on()) init();
 }
 
+namespace {
+// After a GPU hang with DLSS or FSR running (temporal_gpu_hung): this start is without it, and the player is told
+// why, once, over the first screens. The settings screen's Anti-aliasing turns it back on.
+void hang_notice() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    const std::string hung = config_get("video.temporal_hang", "");
+    if (hung.empty()) return;
+    config_set("video.temporal_hang", "");
+    if (temporal_hang_tell(hung, config_get("video.temporal", "off"))) {
+        const char* name = ui::tr(hung == "fsr" ? "video.aa.fsr" : "video.aa.dlss");
+        ui::ui_notice(ui::trf("video.temporal_hang", name), 20.0f);
+        log("nvn/temporal: %s is off: the GPU hung with it last time (the settings' Anti-aliasing turns it back on; "
+            "NX_TAA_HANG_GUARD=0: never turned off)", name);
+    }
+    config_save();
+}
+}  // namespace
+
 // Each present (temporal_present, game thread): the settings screen's choices taken. A backend change is taken by the
 // next frame's context (temporal_before_tonemap remakes it); one that failed to start may be chosen again later.
 void temporal_update() {
+    hang_notice();
     static uint64_t gen = ~0ull;
     if (const uint64_t c = config_generation(); c != gen) {
         gen = c;
@@ -1230,6 +1256,23 @@ void temporal_tonemap_done() {
     g.redirect_from = g.redirect_to = nullptr;
 }
 
+namespace {
+// The temporal pass has run in this session (temporal_before_tonemap): a GPU hang may be its.
+std::atomic<bool> g_pass_ran{false};
+}  // namespace
+
+void temporal_gpu_hung() {
+    const std::string mode = config_get("video.temporal", "off");
+    const bool running = temporal_on() && g_pass_ran.load(), env = config_env_override("NX_TEMPORAL") != nullptr;
+    if (!temporal_hang_turns_off(mode, running, env, std::getenv("NX_TAA_HANG_GUARD"))) return;
+    config_set("video.temporal", "off");
+    config_set("video.temporal_hang", mode);
+    if (config_get("video.frame_gen", "off") == "fsr") config_set("video.frame_gen", "off");  // it needs DLSS or FSR
+    log("nvn/temporal: video.temporal = %s turned off for the next start after this GPU hang (NX_TAA_HANG_GUARD=0: "
+        "kept)", mode.c_str());
+    config_save();
+}
+
 bool temporal_is_tonemap(const std::string& fs_hash) {
     return temporal_on() && (fs_hash == "64ae17e74cc3b846" || fs_hash == "3e1bdb382f32d6fe");
 }
@@ -1240,6 +1283,7 @@ void temporal_before_tonemap(VkCommandBuffer cb, GpuImage& scene, const GpuImage
     // replay's calls on the recorder thread (NX_VK_DEFER), everything up to here goes in first, and the rest of this
     // pass in place, in order.
     VkDeferPause in_place;
+    g_pass_ran.store(true, std::memory_order_relaxed);
     g.redirect_from = g.redirect_to = nullptr;
     // Upscaling: the output at the tonemap's target's size (the scene's targets were made smaller, nvn_ultrawide.cpp).
     uint32_t dw = scene.width, dh = scene.height;
@@ -1992,6 +2036,7 @@ bool temporal_is_tonemap(const std::string&) { return false; }
 void temporal_device_ready() {}
 void temporal_update() {}
 void temporal_before_tonemap(VkCommandBuffer, GpuImage&, const GpuImage*) {}
+void temporal_gpu_hung() {}
 GpuImage* temporal_sample_redirect(GpuImage* img) { return img; }
 void temporal_tonemap_done() {}
 

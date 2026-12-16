@@ -139,6 +139,9 @@ bool temporal_capable();         // the device and the pipelines are made so tem
 bool temporal_object_motion_active();  // object motion kept by the submit being replayed (temporal AA on)
 bool temporal_mip_bias_on();     // the modules' texture LOD bias (decided at boot)
 void temporal_update();          // each present: the settings screen's anti-aliasing choice
+// gpu_hung: DLSS or FSR, when their pass had run, off in config.ini for the next start, which says why
+// (nvn_temporal_guard.h; NX_TAA_HANG_GUARD=0: left on).
+void temporal_gpu_hung();
 // The tonemap reads temporal AA's picture-sized output in place of the smaller scene (sampled_view, nvn_sets.cpp's
 // render scales): `img` itself, or what stands in for it this draw; temporal_tonemap_done after the tonemap's draw.
 GpuImage* temporal_sample_redirect(GpuImage* img);
