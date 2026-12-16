@@ -82,6 +82,8 @@ jobs:
         with:
           dotnet-version: ${{ env.DOTNET }}
       - name: Package
+        env:
+          NX_CRASH_REPORT_URL: ${{ secrets.CRASH_REPORT_WEBHOOK }}  # crash reports' webhook (CMakeLists.txt); never echoed
         run: |
           export PATH="/c/Program Files/LLVM/bin:$PATH"
           T=$(cygpath -m "$RUNNER_TEMP")
@@ -120,6 +122,8 @@ jobs:
         with:
           dotnet-version: ${{ env.DOTNET }}
       - name: Package
+        env:
+          NX_CRASH_REPORT_URL: ${{ secrets.CRASH_REPORT_WEBHOOK }}  # crash reports' webhook (CMakeLists.txt); never echoed
         run: tools/package_release_mac.sh "$VERSION"
       - uses: actions/upload-artifact@v7
         with:
@@ -177,6 +181,7 @@ jobs:
         env:
           CC: clang-18
           CXX: clang++-18
+          NX_CRASH_REPORT_URL: ${{ secrets.CRASH_REPORT_WEBHOOK }}  # crash reports' webhook (CMakeLists.txt); never echoed
         run: tools/package_release_linux.sh "$VERSION" "$RUNNER_TEMP/sdl3" "$RUNNER_TEMP/Vulkan-Headers-$VK_HEADERS/include"
       - uses: actions/upload-artifact@v7
         with:

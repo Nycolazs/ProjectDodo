@@ -15,6 +15,8 @@
 #   the Vulkan headers: private/third_party/Vulkan-Headers-1.4.357 (tools/setup_acnh.sh; the NDK's are older than
 #   what the runtime calls)
 #   Rust (rustup, cargo): optional; the app's Rust library (README "Rust"), its phone target added here
+#   NX_CRASH_REPORT_URL (environment): the crash reports' webhook (CMakeLists.txt, README "Crash reports"), handed to
+#   the native build; unset: the app is built without crash reports
 #   needs: Android SDK with ndk;28.2.13676358, build-tools;35.0.0, platforms;android-35 (ANDROID_SDK_ROOT, default
 #   ~/Library/Android/sdk on macOS, ~/Android/Sdk on Linux) and a JDK 17 (JAVA_HOME; Homebrew's openjdk@17 found by
 #   itself)
@@ -119,7 +121,9 @@ else
 fi
 
 echo "== configure ($BUILD)"
-cmake -S . -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+# The crash reports' webhook goes to CMake in its environment, never on a command line (or in this output).
+if [ -n "${NX_CRASH_REPORT_URL:-}" ]; then echo "(crash reports: on)"; else echo "(crash reports: off, no NX_CRASH_REPORT_URL)"; fi
+NX_CRASH_REPORT_URL="${NX_CRASH_REPORT_URL:-}" cmake -S . -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_STL=c++_shared \
   -DANDROID_PLATFORM=android-29 -DNX_GAME=$GAME -DNX_GEN_DIR="$GEN" -DNX_LAUNCHER=OFF \
   -DNX_VULKAN_SDK="$PWD/private/third_party/Vulkan-Headers-1.4.357" > "$OUT.cmake.log" 2>&1 ||
