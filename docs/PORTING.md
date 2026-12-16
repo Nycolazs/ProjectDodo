@@ -296,8 +296,8 @@ What is in the tree now, shared and platform-neutral, so that the port's own pul
   the data root, as Android does (`data_root()` is the app's own folder there, with nothing above it), and
   `bug_report.cpp` does not use SDL3, which the PS4 build has not (the report goes next to the logs).
 - **Three platform hooks** in `runtime/src/platform.h`, declared for `__ORBIS__` and empty inline functions on every
-  other platform; their calls in the shared code are built only for `__ORBIS__`, so nothing changes elsewhere. The
-  design is cvspaep's PS4 port's:
+  other platform; their calls in the shared code are built only for `__ORBIS__` (`prefault`'s is an empty inline
+  elsewhere), so nothing changes elsewhere. The design is cvspaep's PS4 port's:
   - `set_guest_core(host_tid, core)`: a guest thread's core, at its start and on `svcSetThreadCoreMask` (`kernel.cpp`),
     so the port can spread the guest's threads over the console's cores (`NX_PS4_CORES`);
   - `place_frame_thread(role)`: once per thread and role, on its first `frame_thread_tick` (`frame_stats.cpp`), so the
@@ -311,8 +311,7 @@ What is in the tree now, shared and platform-neutral, so that the port's own pul
   content inside a package is for later), `take_diag_request()` (a PS4 debugging request with no consumer in this
   tree) and `live_fsr()` (the quick menu changes FSR as the settings screen does: `setenv("NX_FSR", ...)`
   (not `NX_FSR_SHARP`, which would override the setting for good), then `config_set` of `video.upscaler` and
-  `video.fsr_sharpness_pct`, whose generation the present
-  step reads again).
+  `video.fsr_sharpness_pct`, whose generation the present step reads again).
 
 What the port's own pull requests would bring:
 
