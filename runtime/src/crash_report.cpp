@@ -328,21 +328,30 @@ std::string scrub_names(const std::string& text) {
 std::string scrub_user_dirs(const std::string& text) {
     static const char* const kDirs[] = {"/home/", "/users/", "\\users\\", "\\\\users\\\\", "/var/home/",
                                         "\\documents and settings\\"};
-    std::string out = text;
-    for (const char* d : kDirs) {
-        const size_t dl = std::strlen(d);
-        const bool windows = std::strchr(d, '\\') != nullptr;  // a Windows account's folder may have spaces
-        std::string l = lower(out);
-        for (size_t at = l.find(d); at != std::string::npos; at = l.find(d, at + 1)) {
-            const size_t s = at + dl;
-            size_t e = s;
-            while (e < out.size() && out[e] != '/' && out[e] != '\\' && out[e] != '"' && out[e] != '\'' && out[e] != '\n' &&
-                   out[e] != ',' && out[e] != ')' && (windows || out[e] != ' ') && out[e] != ':' && out[e] != ';')
-                e++;
-            if (e == s || out.compare(s, e - s, "<user>") == 0) continue;
-            out = out.substr(0, s) + "<user>" + out.substr(e);
-            l = lower(out);
+    const std::string l = lower(text);
+    std::string out;
+    out.reserve(text.size());
+    size_t i = 0;
+    while (i < text.size()) {
+        const char* d = nullptr;
+        for (const char* k : kDirs)
+            if (l.compare(i, std::strlen(k), k) == 0) {
+                d = k;
+                break;
+            }
+        if (!d) {
+            out += text[i++];
+            continue;
         }
+        const bool windows = std::strchr(d, '\\') != nullptr;  // a Windows account's folder may have spaces
+        const size_t s = i + std::strlen(d);
+        size_t e = s;
+        while (e < text.size() && text[e] != '/' && text[e] != '\\' && text[e] != '"' && text[e] != '\'' && text[e] != '\n' &&
+               text[e] != ',' && text[e] != ')' && (windows || text[e] != ' ') && text[e] != ':' && text[e] != ';')
+            e++;
+        out.append(text, i, s - i);
+        if (e > s) out += "<user>";  // also over a <user> already there: the same
+        i = e;
     }
     return out;
 }

@@ -92,6 +92,18 @@ int main() {
     CHECK(config_get("game.mods") == name && config_get("game.language") == "en" && config_get("other.x") == "y = z");
     CHECK(config_get("audio.volume") == "40" && config_get("input.rumble") == "0");
 
+    // The crash reports' setting (crash_report.h): [crash] report, "ask" when absent; written back under [crash].
+    put(ini, "[video]\nmode = docked\n");
+    config_load();
+    CHECK(config_get("crash.report", "ask") == "ask");
+    put(ini, "[crash]\nreport = never\n[video]\nmode = docked\n");
+    config_load();
+    CHECK(config_get("crash.report", "ask") == "never");
+    config_set("crash.report", "always");
+    CHECK(config_save() && has(ini, "[crash]\nreport = always\n"));
+    config_load();
+    CHECK(config_get("crash.report", "ask") == "always" && config_get("video.mode") == "docked");
+
     // A full key appended under the last section, as by hand, keeps its own group.
     put(ini, "[video]\nfullscreen = 1\nmods.reload = 1\n");
     config_load();

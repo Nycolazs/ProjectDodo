@@ -1867,7 +1867,7 @@ void page_saves() {
 // be sent can be read first; Send, Don't send or Always send. The check and the sending run on threads of their own.
 std::atomic<bool> g_crash_ask{false};      // the question is up
 std::atomic<bool> g_crash_close{false};    // answered: the screen closes (it was opened for the question)
-bool g_crash_closes_screen = false;        // set before g_crash_ask
+std::atomic<bool> g_crash_closes_screen{false};  // the screen was closed when the question came
 crash_report::Pending g_crash;              // written before g_crash_ask, read by the screen's thread after
 bool g_crash_view = false;
 
@@ -2631,8 +2631,8 @@ void settings_crash_check() {
         } else if (p.action == crash_report::Action::Ask) {
             log("crash report: the last session crashed: asking whether to send its report");
             g_crash = std::move(p);
+            g_crash_ask = true;  // first: the screen, once open, cannot close before the question is up
             g_crash_closes_screen = ui_crash_prompt();
-            g_crash_ask = true;
         }
     }).detach();
 }
