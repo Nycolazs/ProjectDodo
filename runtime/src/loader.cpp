@@ -77,8 +77,9 @@ bool g_writer = false;
 void open_log() {  // under g_log_lock
     if (g_log_file) return;
     const char* path = std::getenv("NX_LOG");
-#if defined(__ANDROID__)
-    std::string def = plat::data_root() + "/nx.log";  // next to the data, readable from the phone
+#if defined(__ANDROID__) || defined(__ORBIS__)
+    // next to the data, readable from the phone (a console: the data root is the app's own folder, nothing above it)
+    std::string def = plat::data_root() + "/nx.log";
 #else
     std::string def = plat::data_root() + "/../nx.log";
 #endif
