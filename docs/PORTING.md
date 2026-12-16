@@ -204,9 +204,13 @@ Vulkan headers) and libraries, and, with `NX_GAME_FROM_FOLDER`, defines `NX_GAME
 player loads the game's library (`lib<game>_game`) from the game folder. The game's generated code is built per module
 as `game_<module>` in the loop above, with the platform's own compile flags.
 
-A new platform adds its branch **before** `elseif(UNIX)`, since a console toolchain usually looks like UNIX to CMake.
-Key it on what the platform's toolchain file sets (the toolchain file is passed with `-DCMAKE_TOOLCHAIN_FILE`, as
-Android's comes from the NDK), and put the platform's defaults there, e.g.:
+A console is selected with `NX_PLATFORM`, which its toolchain file sets (the toolchain file is passed with
+`-DCMAKE_TOOLCHAIN_FILE`, as Android's comes from the NDK; `-DNX_PLATFORM=<name>` works too). Empty, the default,
+means one of the four above. Near the top of `CMakeLists.txt`, before anything reads them, an
+`if(NX_PLATFORM STREQUAL "<name>")` block sets the platform's defaults (forced, as a `CACHE ... FORCE`): the x86-64
+level, `NX_RUST`, and whatever else the platform cannot build. An `NX_PLATFORM` that no block knows stops the
+configure. A console toolchain usually looks like UNIX to CMake, so each of the platform's branches further down goes
+**before** `elseif(UNIX)`: the player's (where a comment marks the place), e.g.:
 
 ```cmake
 elseif(NX_PLATFORM STREQUAL "ps4")   # set by the toolchain file
@@ -215,12 +219,14 @@ elseif(NX_PLATFORM STREQUAL "ps4")   # set by the toolchain file
     target_compile_definitions(${NX_GAME} PRIVATE NX_DEFAULT_THREAD_STACK_KIB=2048)
 ```
 
+and, if the game's code needs other flags than Linux's, the one in the `game_<module>` loop (marked the same way).
+
 The player also links mbedTLS (fetched by CMake), the Rust library when cargo is there (`rust/rust.cmake`; `NX_RUST=OFF`
 builds without it), zlib when found, and libvpx and libvorbis for the movies when found (without libvpx the movies
 play black). Each of those has to build with the new toolchain or be left out.
 
 An x86-64 console is built at an x86-64 level its CPU has: `NX_X86_LEVEL=v2` (SSE4.2, no AVX2 or FMA) for the PS4's
-Jaguar cores, `v3` for the PS5's Zen 2. The game's code is built without FMA contraction either way, so its float
+Jaguar cores (its `NX_PLATFORM` block forces it), `v3` for the PS5's Zen 2. The game's code is built without FMA contraction either way, so its float
 results round as they do on the Switch.
 
 The unit tests (`NX_TESTS=ON`, `ctest`) build without the game. Run them on the build machine; any that test code you

@@ -72,6 +72,21 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     add_compile_options(-Wno-unused-label -Wno-unused-value -Wno-parentheses-equality -Wno-unused-variable
                         -Wno-unused-but-set-variable -Wno-constant-logical-operand -Wno-unused-function)
 endif()
+# A console platform (docs/PORTING.md, "How the platforms are wired in CMake"): NX_PLATFORM, set by the platform's
+# toolchain file (-DCMAKE_TOOLCHAIN_FILE). Empty for Windows, Linux, macOS and Android, which CMake knows by themselves.
+# A console's toolchain usually looks like UNIX to CMake, so its defaults are set here, before anything reads them, and
+# its branches below come before each elseif(UNIX).
+set(NX_PLATFORM "" CACHE STRING "Console platform, set by its toolchain file (ps4); empty: the others")
+if(NX_PLATFORM STREQUAL "ps4")
+    # Experimental (docs/PORTING.md, "PS4"): the OpenOrbis toolchain. AMD Jaguar has SSE4.2 and AVX but no AVX2 or FMA,
+    # and there is no Rust target for the toolchain.
+    set(NX_X86_LEVEL "v2" CACHE STRING "x86-64 level of the player and the game's code: v3 or v2" FORCE)
+    set(NX_RUST OFF CACHE BOOL "Build the Rust pieces (rust/dodo_rs) into the player" FORCE)
+    message(FATAL_ERROR "NX_PLATFORM=ps4: the PS4 platform files are not in this tree yet (docs/PORTING.md, \"PS4\")")
+elseif(NOT NX_PLATFORM STREQUAL "")
+    message(FATAL_ERROR "NX_PLATFORM: no platform named \"${NX_PLATFORM}\" (ps4, or empty for the others)")
+endif()
+
 # The x86-64 level the player and the game's code are built for (Linux, Windows): v3 (AVX2, FMA, BMI1/2, F16C, LZCNT,
 # MOVBE: Intel Haswell, AMD Zen and newer), or v2 (SSE4.2, POPCNT: the CPUs before them, ACNHRecomp #46). A release
 # carries both players: acnh (v3) and acnh_compat (a second build at v2, tools/package_release_*.sh); the launcher
@@ -546,6 +561,7 @@ foreach(mod ${NX_MODULES})
             set_source_files_properties("${NX_GEN_DIR}/${mod}/table.cpp" TARGET_DIRECTORY game_${mod}
                                         PROPERTIES COMPILE_OPTIONS -fvisibility=default)
         endif()
+    # A console's flags for the game's code (NX_PLATFORM, above) go here, before elseif(UNIX): docs/PORTING.md.
     elseif(UNIX)
         # Linux x86-64: AVX2/FMA/BMI as the Windows build (/arch:AVX2), or x86-64-v2 (NX_X86_LEVEL); no FMA
         # contraction, so a guest fmul + fadd rounds twice, as on the Switch.
@@ -792,6 +808,7 @@ elseif(APPLE)
     target_compile_options(${NX_GAME} PRIVATE -fvisibility=hidden)
     # The executable loads near 0x1_0000_0000, below the guest ranges (0x40_0000_0000 and up). The game runs on its
     # own thread with a 64 MiB stack (platform_mac.cpp), so the main thread's stack size does not matter.
+# A console's branch (NX_PLATFORM, above) goes here, before elseif(UNIX): docs/PORTING.md.
 elseif(UNIX)
     # Linux: SDL3 (window, input, audio) and the system Vulkan loader, as on macOS. SDL3 from the distribution or a
     # local build (-DCMAKE_PREFIX_PATH=<its install prefix>).
