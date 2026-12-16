@@ -71,9 +71,9 @@ struct Real {
     X(CmdBeginQuery) X(CmdEndQuery) X(CmdBeginRenderPass) X(CmdEndRenderPass) X(CmdBeginRendering)
     X(CmdEndRendering) X(CmdSetStencilWriteMask) X(CmdSetStencilReference) X(CmdSetStencilCompareMask)
     X(CmdSetDepthBias) X(CmdSetBlendConstants) X(CmdClearAttachments) X(CmdBindVertexBuffers) X(CmdBindIndexBuffer)
-    X(BeginCommandBuffer) X(EndCommandBuffer) X(ResetCommandBuffer) X(QueueSubmit) X(QueueWaitIdle)
-    X(DeviceWaitIdle) X(QueuePresentKHR) X(DestroyImageView) X(DestroyImage) X(DestroyBuffer) X(DestroyFramebuffer)
-    X(DestroySampler) X(DestroyPipeline) X(FreeMemory) X(DestroyRenderPass)
+    X(CmdFillBuffer) X(BeginCommandBuffer) X(EndCommandBuffer) X(ResetCommandBuffer) X(QueueSubmit)
+    X(QueueWaitIdle) X(DeviceWaitIdle) X(QueuePresentKHR) X(DestroyImageView) X(DestroyImage) X(DestroyBuffer)
+    X(DestroyFramebuffer) X(DestroySampler) X(DestroyPipeline) X(FreeMemory) X(DestroyRenderPass)
 #undef X
 } R;
 
@@ -218,6 +218,7 @@ SIMPLE(CmdSetStencilReference, (VkCommandBuffer cb, VkStencilFaceFlags f, uint32
 SIMPLE(CmdSetStencilCompareMask, (VkCommandBuffer cb, VkStencilFaceFlags f, uint32_t v), (cb, f, v))
 SIMPLE(CmdSetDepthBias, (VkCommandBuffer cb, float c, float cl, float s), (cb, c, cl, s))
 SIMPLE(CmdBindIndexBuffer, (VkCommandBuffer cb, VkBuffer b, VkDeviceSize o, VkIndexType t), (cb, b, o, t))
+SIMPLE(CmdFillBuffer, (VkCommandBuffer cb, VkBuffer b, VkDeviceSize o, VkDeviceSize n, uint32_t v), (cb, b, o, n, v))
 #undef SIMPLE
 #undef ARGS_UNPACK
 
@@ -605,10 +606,10 @@ void vk_defer_install() {
     SWAP(CmdWriteTimestamp) SWAP(CmdResetQueryPool) SWAP(CmdBeginQuery) SWAP(CmdEndQuery) SWAP(CmdBeginRenderPass)
     SWAP(CmdEndRenderPass) SWAP(CmdBeginRendering) SWAP(CmdEndRendering) SWAP(CmdSetStencilWriteMask)
     SWAP(CmdSetStencilReference) SWAP(CmdSetStencilCompareMask) SWAP(CmdSetDepthBias) SWAP(CmdSetBlendConstants)
-    SWAP(CmdClearAttachments) SWAP(CmdBindVertexBuffers) SWAP(CmdBindIndexBuffer) SWAP(BeginCommandBuffer)
-    SWAP(EndCommandBuffer) SWAP(ResetCommandBuffer) SWAP(QueueSubmit) SWAP(QueueWaitIdle) SWAP(DeviceWaitIdle)
-    SWAP(QueuePresentKHR) SWAP(DestroyImageView) SWAP(DestroyImage) SWAP(DestroyBuffer) SWAP(DestroyFramebuffer)
-    SWAP(DestroySampler) SWAP(DestroyPipeline) SWAP(FreeMemory) SWAP(DestroyRenderPass)
+    SWAP(CmdClearAttachments) SWAP(CmdBindVertexBuffers) SWAP(CmdBindIndexBuffer) SWAP(CmdFillBuffer)
+    SWAP(BeginCommandBuffer) SWAP(EndCommandBuffer) SWAP(ResetCommandBuffer) SWAP(QueueSubmit) SWAP(QueueWaitIdle)
+    SWAP(DeviceWaitIdle) SWAP(QueuePresentKHR) SWAP(DestroyImageView) SWAP(DestroyImage) SWAP(DestroyBuffer)
+    SWAP(DestroyFramebuffer) SWAP(DestroySampler) SWAP(DestroyPipeline) SWAP(FreeMemory) SWAP(DestroyRenderPass)
 #undef SWAP
     g_ring = static_cast<uint8_t*>(std::malloc(kRingBytes));
     std::thread(recorder).detach();
@@ -645,6 +646,17 @@ VkDeferScope::~VkDeferScope() {
             (unsigned long long)g_async_failures.load());
         g_deferred_calls = g_fallbacks = g_drains = 0;
     }
+}
+
+// The calls of another library (FidelityFX, DLSS: their own entry points) go into the command buffer as they are
+// made: what the replay queued before them must be in first, and the recorder idle while they write.
+VkDeferPause::VkDeferPause() : on_(deferring()) {
+    if (!on_) return;
+    vk_defer_drain();
+    t_defer = false;
+}
+VkDeferPause::~VkDeferPause() {
+    if (on_) t_defer = true;
 }
 
 }  // namespace nx::nvn

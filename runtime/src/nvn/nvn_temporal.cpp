@@ -1236,6 +1236,10 @@ bool temporal_is_tonemap(const std::string& fs_hash) {
 
 // nvn_draw.cpp, right before the tonemap draw (no pass open, its textures gathered): `scene` is what it will sample.
 void temporal_before_tonemap(VkCommandBuffer cb, GpuImage& scene, const GpuImage* screen) {
+    // FSR and DLSS record into `cb` themselves (their context, their dispatch, frame generation's prepare): with the
+    // replay's calls on the recorder thread (NX_VK_DEFER), everything up to here goes in first, and the rest of this
+    // pass in place, in order.
+    VkDeferPause in_place;
     g.redirect_from = g.redirect_to = nullptr;
     // Upscaling: the output at the tonemap's target's size (the scene's targets were made smaller, nvn_ultrawide.cpp).
     uint32_t dw = scene.width, dh = scene.height;

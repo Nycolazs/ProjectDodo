@@ -440,6 +440,20 @@ public:
 private:
     bool on_ = false;
 };
+// Inside a VkDeferScope: the ring drained, then this thread's calls made in place until the pause ends. Around code
+// that records into the replay's command buffer through entry points the ring does not see: AMD FidelityFX and
+// NVIDIA DLSS take theirs from vkGetDeviceProcAddr, so their commands went in at once, ahead of ours still queued,
+// while the recorder thread was writing the same command buffer (#149: NVIDIA lost the device on the first frames
+// of DLSS or FSR once NX_VK_DEFER was on by default on Windows).
+class VkDeferPause {
+public:
+    VkDeferPause();
+    ~VkDeferPause();
+    VkDeferPause(const VkDeferPause&) = delete;
+    VkDeferPause& operator=(const VkDeferPause&) = delete;
+private:
+    bool on_ = false;
+};
 void gpu_busy_note_pass(const char* label);  // the label of the part being recorded, if it has none yet
 bool gpu_profile_draws();  // NX_GPU_PROFILE=2: and a mark per draw
 void gpu_profile_begin(VkCommandBuffer cb);
