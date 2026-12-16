@@ -157,6 +157,9 @@ FetchContent_Declare(zstd
     SOURCE_SUBDIR build/cmake
     EXCLUDE_FROM_ALL)
 FetchContent_MakeAvailable(zstd)
+# No tracing hooks: they are weak symbols left undefined, which some loaders refuse (the PS4's: every symbol resolved).
+# Nothing here uses them.
+target_compile_definitions(libzstd_static PRIVATE ZSTD_NO_TRACE=1)
 
 if(NX_TESTS AND NOT ANDROID)
     enable_testing()
