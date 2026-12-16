@@ -17,6 +17,7 @@
 
 #include <nx/runtime.h>
 
+#include "crash_report.h"
 #include "platform.h"
 
 namespace nx {
@@ -89,6 +90,13 @@ void open_log() {  // under g_log_lock
     std::remove((file + ".prev").c_str());
     std::rename(file.c_str(), (file + ".prev").c_str());
     g_log_file = std::fopen(file.c_str(), "w");
+    // A crash, a fatal error or a GPU hang from now on leaves a marker beside the data: the next start offers to send
+    // a report (crash_report.h; only in a build with its address).
+#if defined(NX_VERSION_STRING)
+    crash_report::arm(plat::data_root(), file, NX_VERSION_STRING, crash_report::enabled());
+#else
+    crash_report::arm(plat::data_root(), file, "", crash_report::enabled());
+#endif
 }
 
 // What is queued, written; the caller holds g_write_lock and not g_log_lock.
@@ -130,8 +138,10 @@ void log(const char* fmt, ...) {
     {
         std::lock_guard lk(g_log_lock);
         open_log();
-        if (std::strncmp(buf, "CRASH", 5) == 0 || std::strncmp(buf, "FATAL", 5) == 0 || std::strstr(buf, "GPU hang"))
+        if (std::strncmp(buf, "CRASH", 5) == 0 || std::strncmp(buf, "FATAL", 5) == 0 || std::strstr(buf, "GPU hang")) {
             g_log_sync = true;
+            crash_report::note_line(buf);  // the first of them writes the crash marker
+        }
         g_pending += buf;
         g_pending += '\n';
         now = g_log_sync;
