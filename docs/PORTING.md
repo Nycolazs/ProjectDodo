@@ -275,6 +275,41 @@ jobs:
 - Use `continue-on-error: true` and keep the job out of `build.yml` while the platform is experimental.
 - Upload nothing as a release. An artifact for testers, if any, is the player alone, like the other packages.
 
+## PS4 (experimental)
+
+A port to the PS4 is being brought in from a community fork. It is **experimental**: off by default, not in any
+release, and nothing here is promised to run. It needs a **jailbroken console** (homebrew only), and it is built with
+the open toolchain only ([OpenOrbis](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain)), never with Sony's SDK or
+anything taken from it (the rules above).
+
+What is in the tree now, shared and platform-neutral, so that the port's own pull requests stay small:
+
+- **`NX_PLATFORM=ps4`** (`CMakeLists.txt`, the block near the top): forces `NX_X86_LEVEL=v2` (AMD Jaguar has no AVX2
+  or FMA) and `NX_RUST=OFF` (no Rust target for the toolchain), then stops the configure with *the PS4 platform files
+  are not in this tree yet*. The port replaces that message with its branches (above).
+- **zstd without its trace hooks** (`ZSTD_NO_TRACE=1` on `libzstd_static`): they are weak symbols left undefined,
+  which the PS4's loader refuses. Nothing used them on any platform.
+- **`acnh_prepare --gen-only` and `--keep-gen`** (`prepare/README.md`): the recompiled C++ in the game folder's
+  `gen/` without building any library (no zig needed), or kept after the libraries are built. For a platform that
+  compiles the game's code into its own build. Both are off by default; a normal preparation is unchanged.
+- **`__ORBIS__` guards** (the PS4 build defines it) in two shared files: `loader.cpp` writes `nx.log` in
+  the data root, as Android does (`data_root()` is the app's own folder there, with nothing above it), and
+  `bug_report.cpp` does not use SDL3, which the PS4 build has not (the report goes next to the logs).
+
+What the port's author brings in his own pull requests:
+
+- the platform files: `runtime/src/platform_ps4.cpp`, `memguard_ps4.cpp` and `runtime/src/ps4/` (video output and
+  the Vulkan surface, the boot screen, the quick menu), with the declarations they add to `platform.h`;
+- the toolchain file that sets `NX_PLATFORM=ps4`, the PS4 branches in `CMakeLists.txt`, and the scripts that build
+  the sysroot and the package;
+- the graphics driver (Mesa's RADV on the PS4's GPU) and any other library it links, each with its licence;
+- the experimental CI job (above).
+
+Until the game's code is loaded from the game folder (a module loaded at run time, as the computers load
+`lib<game>_game`), a PS4 build has the game's code compiled in: such a package is for the player's own console only,
+built from their own game folder (`--gen-only`), and is never published or shared (the rules above). What the port
+must meet before it is merged is listed in [ps4-merge-checklist.md](ps4-merge-checklist.md).
+
 ## Known pitfalls on a console
 
 What we learned from the logs of a PS4 build that boots and plays the opening, then freezes.
