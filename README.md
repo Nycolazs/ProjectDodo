@@ -611,6 +611,30 @@ your island has loaded, once per start of the game, as Orville would; only when 
 
 The season shown on Discord follows your save's hemisphere (`discord.hemisphere` is no longer read).
 
+### Crash reports
+
+If the game crashes, stops on a fatal error or the GPU hangs, the next start asks **Send the crash report to the
+developers?**, in the launcher or, when the game starts directly (quick play, Android), over the game. Nothing is sent
+unless you say so: **View report** shows exactly the text that would go, and you choose **Send**, **Don't send** or
+**Always send**. A report goes to a private channel of the developers' Discord server, at most one per crash and five a
+day.
+
+What a report holds, and nothing else:
+
+- the version, the system (Windows, macOS, Linux or Android version), the processor, the GPU and its driver;
+- your `[video]` settings;
+- the line that said what went wrong, with its stack, and the last 400 lines of the log of the session that crashed.
+
+Before it is shown to you, the report is cleaned: your user name (in folders like `/home/<user>` or
+`C:\Users\<user>`, and alone), e-mail addresses, IP addresses, Dodo Codes and friend codes (`SW-...`) are replaced,
+and Discord Rich Presence lines and island, player and account names are taken out. It never holds saves, keys or game
+files, and it stays under 1 MB.
+
+To change your answer later: in game, Settings > About > **Crash reports**, or in the launcher, Settings > **Crash
+reports**: Ask (the default), Always send or Never send. It is `report = ask | always | never` under `[crash]` in
+`config.ini`. Builds from source have no crash reports (the address is given to the release build only:
+`NX_CRASH_REPORT_URL`), so they neither ask nor send.
+
 ## Controls
 
 Any controller that SDL3 recognises works: Xbox, PlayStation, Switch Pro Controller and Joy-Con, and generic

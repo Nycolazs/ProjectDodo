@@ -411,6 +411,7 @@ private:
             const fs::file_status st = it->symlink_status(e2);
             const bool file = n == "config.ini" || n == "users.txt" || n == "nx.log" || n == "nx.log.prev" ||
                               n == "nx_play.log" || n == "nx_play.log.prev" ||
+                              n == "crash_report.marker" || n == "crash_report.sent" ||  // runtime/src/crash_report.h
                               n == ".DS_Store" || n == "desktop.ini";  // what Finder and Explorer leave in a folder
             if (e2 || !(n == "user" ? fs::is_directory(st) : file && fs::is_regular_file(st))) return false;
         }
