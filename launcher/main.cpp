@@ -28,6 +28,7 @@
 #include "backends/imgui_impl_sdlrenderer3.h"
 
 #include "brand.h"
+#include "crash_report.h"
 #include "discord_join.h"
 #include "discord_url.h"
 #include "launcher.h"
@@ -161,6 +162,7 @@ int main(int argc, char** argv) {
     ImGui::DestroyContext();
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
+    nx::crash_report::wait_sends(35);  // a crash report on its way: the window is gone, the post gets its 30 s
     SDL_Quit();
     return 0;
 }

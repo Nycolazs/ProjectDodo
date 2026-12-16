@@ -16,6 +16,7 @@
 // page under it and its buttons in a footer line. Sizes are design pixels times `scale` (main.cpp); below an aspect
 // of 1.2 the two-column parts stack.
 #include "brand.h"
+#include "crash_report.h"
 #include "launcher.h"
 #include "ldn_lan.h"
 #include "mod_store.h"
@@ -4191,6 +4192,13 @@ void page_settings() {
         if (!g_game_ini.save()) toast(tr("launcher.settings.save_failed"));
     }
     time_rows();
+    // After a crash, what the next start does with its report (crash_report.h): only in a build with its address.
+    if (nx::crash_report::enabled()) {
+        section_line(tr("report.title"));
+        setting_row("crash.report", "crash.report.desc", nx::crash_report::kConfigKey, "ask",
+                    {{"ask", tr("crash.report.ask")}, {"always", tr("crash.report.always")},
+                     {"never", tr("crash.report.never")}});
+    }
     // The launcher's own: new releases looked for at each start (launcher.ini), and the version in use.
     section_line(tr("launcher.settings.launcher"));
     Ini& li = settings();
@@ -4508,6 +4516,83 @@ void shader_popup() {
     ImGui::EndPopup();
 }
 
+// ---- crash reports (crash_report.h): the question after a crash, here when the launcher is where the player lands ----
+// (quick play and a Discord join start the game at once: the game asks then, ui/settings.cpp). Checked on a thread at
+// start; the question waits for the answer, and the report goes on a thread that main() gives time to finish.
+std::atomic<int> g_crash_state{0};  // 0 nothing, 1 checking, 2 the question is up
+nx::crash_report::Pending g_crash;  // written before g_crash_state = 2
+bool g_crash_view = false;
+
+void crash_check_start() {
+    if (!nx::crash_report::enabled() || g_build.data.empty()) return;
+    const std::string dir = g_build.data;
+    const nx::crash_report::Policy policy =
+        nx::crash_report::parse_policy(g_game_ini.get(nx::crash_report::kConfigKey, "ask"));
+    g_crash_state = 1;
+    std::thread([dir, policy] {
+        nx::crash_report::Pending p = nx::crash_report::check(dir, policy, true, nx::crash_report::now_unix());
+        if (p.action == nx::crash_report::Action::Send)
+            nx::crash_report::send_async(dir, p, nx::crash_report::url(), nx::crash_report::https_sender());
+        if (p.action == nx::crash_report::Action::Ask) {
+            g_crash = std::move(p);
+            g_crash_state = 2;
+        } else {
+            g_crash_state = 0;
+        }
+    }).detach();
+}
+
+void crash_popup() {
+    if (g_crash_state != 2) return;
+    if (!ImGui::IsPopupOpen("crash_report")) ImGui::OpenPopup("crash_report"), g_crash_view = false;
+    const ImVec2 ds = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowSize(ImVec2(std::min(ds.x * 0.9f, S(620)), 0));
+    if (!ImGui::BeginPopupModal("crash_report", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize)) return;
+    ImGui::PushTextWrapPos(0);
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kInk));
+    ImGui::TextUnformatted(tr("crash.title"));
+    ImGui::PopStyleColor();
+    ImGui::Dummy(ImVec2(0, S(4)));
+    ImGui::TextWrapped("%s", tr("crash.desc"));
+    ImGui::PopTextWrapPos();
+    ImGui::Dummy(ImVec2(0, S(6)));
+    // Exactly what would be sent: the attachment as it is (the embed is its first lines, cut short).
+    if (g_crash_view) {
+        ImGui::BeginChild("##crash_text", ImVec2(0, std::min(ds.y * 0.45f, S(300))), ImGuiChildFlags_Borders,
+                          ImGuiWindowFlags_HorizontalScrollbar);
+        ImGui::SetWindowFontScale(0.86f);
+        ImGui::TextUnformatted(g_crash.report.text.data(), g_crash.report.text.data() + g_crash.report.text.size());
+        ImGui::SetWindowFontScale(1.0f);
+        ImGui::EndChild();
+        ImGui::Dummy(ImVec2(0, S(6)));
+    }
+    const bool view = button(tr(g_crash_view ? "crash.hide" : "crash.view"), kWhite);
+    ImGui::SetItemDefaultFocus();  // A pressed at once shows the report: it sends nothing
+    if (view) g_crash_view = !g_crash_view;
+    ImGui::SameLine();
+    const bool send = button(tr("crash.send"), kGreen);
+    ImGui::SameLine();
+    const bool always = button(tr("crash.always"), kWhite);
+    ImGui::SameLine();
+    const bool no = button(tr("crash.dont_send"), kWhite);
+    if (send || always || no) {
+        if (no) {
+            nx::crash_report::dismiss(g_build.data, g_crash.marker);
+        } else {
+            if (always) {
+                g_game_ini.set(nx::crash_report::kConfigKey, "always");
+                if (!g_game_ini.save()) toast(tr("launcher.settings.save_failed"));
+            }
+            nx::crash_report::send_async(g_build.data, g_crash, nx::crash_report::url(), nx::crash_report::https_sender());
+            toast(tr("crash.thanks"));
+        }
+        g_crash_state = 0;
+        g_crash_view = false;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
 void popups() {
     g_nav_section = 3;
     if (g_rebuild_popup && g_page == Page::Home && !g_confirm_quit && !g_shader_open && !g_addons_open &&
@@ -4569,6 +4654,7 @@ void popups() {
     addons_popup();
     saves_popup();
     mods_popup();
+    crash_popup();
     g_nav_section = -1;
 }
 
@@ -4669,6 +4755,9 @@ void pages_init(SDL_Window* window, bool discord_join) {
                g_page == Page::Home && !*g_build_problem && !g_build_stale && !g_rebuild_notice) {
         g_quick_play = true;  // a folder to prepare or rebuild again stays on the launcher
     }
+    // After a crash: asked here when the launcher stays; a game started at once asks itself.
+    if (!discord_join && !g_quick_play && !g_exit && g_page == Page::Home && !std::getenv("NX_LAUNCHER_PAGE"))
+        crash_check_start();
 }
 
 void pages_drop(const std::string& path, float x, float y) {
@@ -4778,7 +4867,7 @@ bool pages_draw(float scale, ImFont* title, ImFont* icons) {
                    int(direction(ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadLStickUp));
     const bool popup_requested =
         g_confirm_stop || g_confirm_quit || g_shader_open || g_addons_open || g_saves_open || g_mods_open ||
-        g_rebuild_popup;
+        g_rebuild_popup || g_crash_state == 2;
     const bool move = controller_navigation && (!popup_before || popup_requested) && ctx.ActiveId == 0 && (dx || dy);
     if (move) ImGui::NavMoveRequestCancel();
     static bool first = true;
