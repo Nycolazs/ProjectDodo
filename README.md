@@ -617,7 +617,8 @@ If the game crashes, stops on a fatal error or the GPU hangs, the next start ask
 developers?**, in the launcher or, when the game starts directly (quick play, Android), over the game. Nothing is sent
 unless you say so: **View report** shows exactly the text that would go, and you choose **Send**, **Don't send** or
 **Always send**. A report goes to a private channel of the developers' Discord server, at most one per crash and five a
-day.
+day. If it can't be delivered, it is tried once more at the next start, with the same text you saw (kept beside the
+crash's note in the game folder until then); a send cut short by closing the game is never repeated.
 
 What a report holds, and nothing else:
 
@@ -625,10 +626,11 @@ What a report holds, and nothing else:
 - your `[video]` settings;
 - the line that said what went wrong, with its stack, and the last 400 lines of the log of the session that crashed.
 
-Before it is shown to you, the report is cleaned: your user name (in folders like `/home/<user>` or
+Before it is shown to you, the report is cleaned: your user name (in folders like `/home/<user>`, `/media/<user>` or
 `C:\Users\<user>`, and alone), e-mail addresses, IP addresses, Dodo Codes and friend codes (`SW-...`) are replaced,
-and Discord Rich Presence lines and island, player and account names are taken out. It never holds saves, keys or game
-files, and it stays under 1 MB.
+Discord Rich Presence lines are taken out, and the names your game folder knows (the players' nicknames, your islands'
+names, your backups' names and your Rustendo user name) are replaced wherever they appear. It never holds saves, keys
+or game files, and it stays under 1 MB.
 
 To change your answer later: in game, Settings > About > **Crash reports**, or in the launcher, Settings > **Crash
 reports**: Ask (the default), Always send or Never send. It is `report = ask | always | never` under `[crash]` in
