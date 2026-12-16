@@ -86,8 +86,10 @@ uint32_t memory_type(uint32_t bits, VkMemoryPropertyFlags want);
 
 // The image behind an NVN texture (guest NVNtexture*), made on first use.
 GpuImage* image_of(uint64_t texture);
-// Presents replayed so far (the replay thread's frames, in queue order with the submits).
-extern uint64_t g_replay_presents;
+// Presents replayed so far (the replay thread's frames, in queue order with the submits). Counted by gpu_present only;
+// atomic because a GPU hang (temporal_gpu_hung) may read it from another thread. Relaxed: a plain load and store.
+extern std::atomic<uint64_t> g_replay_presents;
+inline uint64_t replay_presents() { return g_replay_presents.load(std::memory_order_relaxed); }
 // NX_1D_IMAGES=1 (bisecting, nvn_pipeline.cpp): NVN 1D and 1D-array textures as Vulkan 1D images, the old way. By
 // default they are 2D / 2D-array images of height 1, which the translated shaders (1D sampled as 2D) can view (G8).
 bool vk_1d_images();

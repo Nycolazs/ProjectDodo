@@ -171,8 +171,8 @@ void layer_sides(VkCommandBuffer cb, const Targets& t, bool indexed, const Cmd& 
 void clear_window_sides(VkCommandBuffer cb, const Targets& t, VkExtent2D extent, uint32_t cleared) {
     if (!t.color_count || !t.colors[0] || (*t_parallel_worker)) return;
     Texture* tex = get<Texture>(t.colors[0]);
-    if (!tex || !(tex->flags & 1) || !tex->uw || tex->sides_cleared == g_replay_presents + 1) return;
-    tex->sides_cleared = g_replay_presents + 1;  // a pass that cleared all of it counts too (not cleared again later)
+    if (!tex || !(tex->flags & 1) || !tex->uw || tex->sides_cleared == replay_presents() + 1) return;
+    tex->sides_cleared = replay_presents() + 1;  // a pass that cleared all of it counts too (not cleared again later)
     GpuImage* img = image_of(t.colors[0]);
     if ((cleared & 1) || !img || t.views.level[0] != 0 || img->width <= img->height * 16 / 9 + 2) return;
     const uint32_t mid = std::min(img->width, img->height * 16 / 9), side = (img->width - mid) / 2;
@@ -481,8 +481,8 @@ constexpr uint32_t kObjectBlockUses = 8;  // an object's block: bound by its dra
 
 uint64_t motion_ident(uint64_t index_address = 0) {
     BlockUses& u = *g_block_uses;
-    if (u.frame != g_replay_presents) {
-        u.prev.swap(u.cur), u.cur.clear(), u.frame = g_replay_presents;
+    if (u.frame != replay_presents()) {
+        u.prev.swap(u.cur), u.cur.clear(), u.frame = replay_presents();
         if (u.prev.size() > 65536) u.prev.clear();
     }
     uint64_t h = 0xcbf29ce484222325ull;

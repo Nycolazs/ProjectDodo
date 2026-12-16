@@ -1548,7 +1548,7 @@ void after_present(VkResult r, bool real) {
 
 }  // namespace
 
-uint64_t g_replay_presents = 0;
+std::atomic<uint64_t> g_replay_presents{0};
 
 // Frame pacing on the display's own vsync (with VSync, FIFO): each of the game's frames is presented for as many
 // refreshes as its present interval asks (interval x refresh / 60: twice at 30 fps on a 60 Hz display), and the FIFO
@@ -1609,7 +1609,7 @@ void gpu_present(uint64_t texture, const int32_t* crop, int interval) {
     plat::perf_hint_thread();  // the thread that presents takes part in the frame (perf_hint.cpp)
     std::unique_lock lk(g_gpu);
     framegen_update();  // the settings screen's choice, the same for all of this frame's presents (nvn_framegen.cpp)
-    g_replay_presents++;
+    g_replay_presents.store(replay_presents() + 1, std::memory_order_relaxed);  // only here, under g_gpu
     struct Shown {  // whichever way this returns
         uint64_t before = g_shown_frames;
         ~Shown() { g_frame_shown = g_shown_frames != before; }

@@ -594,6 +594,11 @@ void destroy_context() {
     g.w = g.h = 0, g.have_context = false;
 }
 
+// The present of DLSS's or FSR's first frame with this context (dispatch done): a GPU hang soon after may be theirs
+// (temporal_hang_in_window). A new context (FSR to DLSS in the settings, another size) starts the window again.
+std::atomic<bool> g_first_ran{false};
+std::atomic<uint64_t> g_first_present{0};
+
 // The backend's context and the images for a w x h scene of `format`.
 bool make_context(VkCommandBuffer cb, uint32_t w, uint32_t h, uint32_t dw, uint32_t dh, VkFormat format) {
     destroy_context();
@@ -617,6 +622,7 @@ bool make_context(VkCommandBuffer cb, uint32_t w, uint32_t h, uint32_t dw, uint3
     g.context_key = std::to_string(int(backend())) + " " + config_get("video.dlss_model", "4.5") + " " +
                     config_get("video.fsr_version", "auto");
     g.last = TemporalFrame{};
+    g_first_ran = false;  // its first frames are guarded again (temporal_gpu_hung)
     log("nvn/temporal: %s at %ux%u -> %ux%u (scene format %d)", g.version.c_str(), w, h, dw, dh, int(format));
     return true;
 }
@@ -718,7 +724,7 @@ bool motion_buffers(uint32_t w, uint32_t h) {
     const uint64_t need = uint64_t(std::max(w, 1920u)) * std::max(h, 1080u) * 8 * 2;
     if (om.pixels_bytes < need) {
         if (om.pixels) {
-            om.retired.push_back({om.pixels, om.pixels_mem, g_replay_presents});
+            om.retired.push_back({om.pixels, om.pixels_mem, replay_presents()});
             om.pixels = VK_NULL_HANDLE, om.pixels_mem = VK_NULL_HANDLE, om.pixels_bytes = 0;
         }
         if (!make_buffer(om.pixels, om.pixels_mem, om.pixels_addr, need, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT)) {
@@ -846,7 +852,7 @@ void mv_probe(VkCommandBuffer cb) {
 
 void motion_frame_end(VkCommandBuffer cb) {
     for (size_t k = 0; k < om.retired.size();) {  // past every frame in flight (two at most, NX_PIPELINED)
-        if (om.retired[k].frame + 4 <= g_replay_presents) {
+        if (om.retired[k].frame + 4 <= replay_presents()) {
             p_vkDestroyBuffer(vk_device(), om.retired[k].buffer, nullptr), p_vkFreeMemory(vk_device(), om.retired[k].memory, nullptr);
             om.retired.erase(om.retired.begin() + long(k));
         } else {
@@ -975,7 +981,7 @@ void temporal_note_depth(GpuImage* depth) {
     if (!depth || depth->width != g_scene_w.load(std::memory_order_relaxed) ||
         depth->height != g_scene_h.load(std::memory_order_relaxed))
         return;
-    g.depth = depth, g.depth_frame = g_replay_presents;
+    g.depth = depth, g.depth_frame = replay_presents();
 }
 
 // nvn_draw.cpp, each draw with a depth target (replay thread, in order): true when the depth as it is now is the one
@@ -989,11 +995,11 @@ bool temporal_depth_draw(const GpuImage* depth, bool write, bool colour) {
         depth->height != g_scene_h.load(std::memory_order_relaxed))
         return false;
     if (colour) {
-        g.colour_frame = g_replay_presents, g.colour_depth = depth->image;
+        g.colour_frame = replay_presents(), g.colour_depth = depth->image;
         return false;
     }
-    return write && g.colour_frame == g_replay_presents && g.colour_depth == depth->image &&
-           g.kept_frame != g_replay_presents;
+    return write && g.colour_frame == replay_presents() && g.colour_depth == depth->image &&
+           g.kept_frame != replay_presents();
 }
 
 // No pass open: `depth` copied, temporal AA's depth for this frame (temporal_before_tonemap).
@@ -1028,7 +1034,7 @@ void temporal_keep_depth(VkCommandBuffer cb, GpuImage& depth) {
             static bool logged = false;
             if (!logged) logged = true, log("nvn/temporal: no image to keep the scene's depth in: faded walls stay in it");
             destroy_image(g.kept);
-            g.kept_frame = g_replay_presents;  // not again this frame
+            g.kept_frame = replay_presents();  // not again this frame
             return;
         }
         g.kept.format = depth.format, g.kept.aspect = depth.aspect, g.kept.width = depth.width, g.kept.height = depth.height;
@@ -1045,7 +1051,7 @@ void temporal_keep_depth(VkCommandBuffer cb, GpuImage& depth) {
                      1, &r);
     transition(cb, depth, was == VK_IMAGE_LAYOUT_UNDEFINED ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : was);
     transition(cb, g.kept, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    g.kept_from = depth.image, g.kept_frame = g_replay_presents;
+    g.kept_from = depth.image, g.kept_frame = replay_presents();
 }
 
 // nvn_draw.cpp, right before a skinned model's draw is issued (its pipeline and layout bound): its history slots.
@@ -1101,7 +1107,7 @@ void temporal_motion_draw(VkCommandBuffer cb, VkPipelineLayout layout, const Sha
     if ((!om.history && !motion_buffers(g_scene_w.load(), g_scene_h.load())) || !om.history || !om.pixels)
         return temporal_motion_none(cb, layout);
     mp.history = om.history_addr, mp.pixels = om.pixels_addr;
-    if (om.frame != g_replay_presents) {  // a new frame: this one's history goes to the other half
+    if (om.frame != replay_presents()) {  // a new frame: this one's history goes to the other half
         static uint64_t next_log = 0;
         if (uint64_t now = plat::monotonic_ns(); om.frame != ~0ull && trace_on() && om.draws && now >= next_log &&
                                                  (next_log = now + 1'000'000'000))
@@ -1117,7 +1123,7 @@ void temporal_motion_draw(VkCommandBuffer cb, VkPipelineLayout layout, const Sha
         g_excluded = {}, g_rigid = {};
         om.prev.swap(om.cur), om.cur.clear(), om.ranks.clear();
         om.half ^= 1, om.used = 0, om.draws = om.matched = om.full = 0;
-        om.frame = g_replay_presents;
+        om.frame = replay_presents();
     }
     const VkExtent2D pe = pass_extent();
     const bool scene = pe.width == g_scene_w.load(std::memory_order_relaxed) && pe.height == g_scene_h.load(std::memory_order_relaxed);
@@ -1260,17 +1266,10 @@ void temporal_tonemap_done() {
     g.redirect_from = g.redirect_to = nullptr;
 }
 
-namespace {
-// The present of DLSS's or FSR's first frame in this session (dispatch done): a GPU hang soon after may be theirs
-// (temporal_hang_in_window).
-std::atomic<bool> g_first_ran{false};
-std::atomic<uint64_t> g_first_present{0};
-}  // namespace
-
 void temporal_gpu_hung() {
     const std::string mode = config_get("video.temporal", "off");
     const bool fresh =
-        temporal_on() && temporal_hang_in_window(g_first_ran.load(), g_first_present.load(), g_replay_presents);
+        temporal_on() && temporal_hang_in_window(g_first_ran.load(), g_first_present.load(), replay_presents());
     const bool env = config_env_override("NX_TEMPORAL") != nullptr;
     if (!temporal_hang_turns_off(mode, fresh, env, std::getenv("NX_TAA_HANG_GUARD"))) return;
     const bool fg = config_get("video.frame_gen", "off") == "fsr";  // it needs DLSS or FSR: off with them, and said
@@ -1301,7 +1300,7 @@ void temporal_before_tonemap(VkCommandBuffer cb, GpuImage& scene, const GpuImage
     if (!init()) return;
     if (temporal_object_motion_on()) motion_buffers(scene.width, scene.height);
     const std::shared_ptr<const TemporalFrame> fr = *t_frame;
-    GpuImage* depth = g.depth_frame == g_replay_presents ? g.depth : nullptr;
+    GpuImage* depth = g.depth_frame == replay_presents() ? g.depth : nullptr;
     if (!fr || !fr->ok || !depth || depth->width != scene.width || depth->height != scene.height) {
         static uint64_t n = 0;
         if (n++ % 600 == 0)
@@ -1317,7 +1316,7 @@ void temporal_before_tonemap(VkCommandBuffer cb, GpuImage& scene, const GpuImage
         !make_context(cb, scene.width, scene.height, dw, dh, scene.format))
         return;
     VkDevice d = vk_device();
-    if (g.kept_frame == g_replay_presents && g.kept.image && g.kept_from == depth->image) depth = &g.kept;
+    if (g.kept_frame == replay_presents() && g.kept.image && g.kept_from == depth->image) depth = &g.kept;
 
     // The depth-aspect view the motion vectors read (the kept copy has its own).
     if (depth != &g.kept && g.depth_image != depth->image) {
@@ -1452,7 +1451,7 @@ void temporal_before_tonemap(VkCommandBuffer cb, GpuImage& scene, const GpuImage
         return;
     }
     g.dispatched++;
-    if (!g_first_ran.load(std::memory_order_relaxed)) g_first_present = g_replay_presents, g_first_ran = true;
+    if (!g_first_ran.load(std::memory_order_relaxed)) g_first_present = replay_presents(), g_first_ran = true;
 
     // 3. Back into the scene, which the tonemap samples next.
     // DLAA's: RCAS (video.temporal_sharpness_pct, read live; 0 off). FSR sharpens inside.
