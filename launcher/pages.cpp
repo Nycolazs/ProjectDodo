@@ -4530,6 +4530,7 @@ void crash_check_start() {
         nx::crash_report::parse_policy(g_game_ini.get(nx::crash_report::kConfigKey, "ask"));
     g_crash_state = 1;
     std::thread([dir, policy] {
+        nx::crash_report::remove_stale_temp_files();
         nx::crash_report::Pending p = nx::crash_report::check(dir, policy, true, nx::crash_report::now_unix());
         if (p.action == nx::crash_report::Action::Send)
             nx::crash_report::send_async(dir, p, nx::crash_report::url(), nx::crash_report::https_sender());

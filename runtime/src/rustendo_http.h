@@ -21,6 +21,9 @@ HttpResponse http_request(const std::string& method, const std::string& url,
                           const std::map<std::string, std::string>& headers = {},
                           const std::string& body = "", const std::string& content_type = "",
                           int max_seconds = 45, bool url_secret = false);
+// The url_secret files that a program closed during its request left behind (in the temp folder, this user's only),
+// once older than older_than_seconds.
+void remove_stale_secret_files(int older_than_seconds);
 
 // ---- rustendo_client.cpp's helpers, shared with rustendo.cpp -----------------------------------------------
 

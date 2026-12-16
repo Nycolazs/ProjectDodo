@@ -26,13 +26,17 @@ bool enabled() { return !url().empty(); }
 
 Sender https_sender() {
     return [](const std::string& address, const std::string& content_type, const std::string& body) {
-        // 30 s at most, on the sender's own thread; the address handed to curl in a file (rustendo_http.cpp).
-        const rustendo::HttpResponse r = rustendo::http_request("POST", address, {}, body, content_type, 30, true);
+        // kSendSeconds at most, on the sender's own thread; the address handed to curl in a file (rustendo_http.cpp).
+        const rustendo::HttpResponse r =
+            rustendo::http_request("POST", address, {}, body, content_type, kSendSeconds, true);
         SendResult s;
         s.status = r.status;
         if (r.status == 0) s.error = "no answer";  // rustendo_http's own text names Rustendo
         return s;
     };
 }
+
+// Older than any request may last (curl's --max-time plus its start): no request of a program still running.
+void remove_stale_temp_files() { rustendo::remove_stale_secret_files(5 * 60); }
 
 }  // namespace nx::crash_report

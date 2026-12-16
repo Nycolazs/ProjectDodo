@@ -2625,6 +2625,7 @@ void settings_crash_check() {
     static std::atomic_flag once = ATOMIC_FLAG_INIT;
     if (once.test_and_set()) return;
     std::thread([] {
+        crash_report::remove_stale_temp_files();
         const std::string dir = plat::data_root();
         const crash_report::Policy policy = crash_report::parse_policy(config_get(crash_report::kConfigKey, "ask"));
         crash_report::Pending p = crash_report::check(dir, policy, true, crash_report::now_unix());

@@ -3,6 +3,7 @@
 
 #include "platform.h"
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -19,6 +20,7 @@
 #else
 #include <fcntl.h>
 #include <spawn.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 extern char** environ;
@@ -30,19 +32,25 @@ namespace {
 
 namespace fs = std::filesystem;
 
+constexpr const char* kSecretUrlPrefix = "nx_http_url_";
+
+std::string temp_dir() {
+#if defined(_WIN32)
+    char dir[MAX_PATH];
+    GetTempPathA(MAX_PATH, dir);
+    return dir;
+#else
+    const char* t = std::getenv("TMPDIR");  // per-user on macOS; else the shared /tmp (the files are 0600 there)
+    return std::string(t && *t ? t : "/tmp") + "/";
+#endif
+}
+
 std::string temp_path(const char* prefix) {
     std::random_device rd;
     std::mt19937_64 gen(rd());
     char name[80];
     std::snprintf(name, sizeof name, "%s%016llx", prefix, (unsigned long long)gen());
-#if defined(_WIN32)
-    char dir[MAX_PATH];
-    GetTempPathA(MAX_PATH, dir);
-    return std::string(dir) + name;
-#else
-    const char* t = std::getenv("TMPDIR");  // per-user on macOS; else the shared /tmp (the files are 0600 there)
-    return std::string(t && *t ? t : "/tmp") + "/" + name;
-#endif
+    return temp_dir() + name;
 }
 
 std::string read_file(const std::string& path) {
@@ -136,6 +144,27 @@ int run_curl(const std::vector<std::string>& argv) {
 
 }  // namespace
 
+void remove_stale_secret_files(int older_than_seconds) {
+#if !defined(__ANDROID__)
+    std::error_code ec;
+    const auto now = fs::file_time_type::clock::now();
+    for (fs::directory_iterator it(fs::path(temp_dir()), ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().string();
+        if (name.rfind(kSecretUrlPrefix, 0) != 0) continue;
+#if !defined(_WIN32)
+        struct stat st {};
+        if (lstat(it->path().c_str(), &st) != 0 || st.st_uid != getuid() || !S_ISREG(st.st_mode)) continue;  // ours only
+#endif
+        std::error_code e2;
+        const auto t = fs::last_write_time(it->path(), e2);
+        if (e2 || now - t < std::chrono::seconds(older_than_seconds)) continue;
+        fs::remove(it->path(), e2);
+    }
+#else
+    (void)older_than_seconds;
+#endif
+}
+
 HttpResponse http_request(const std::string& method, const std::string& url,
                           const std::map<std::string, std::string>& headers, const std::string& body,
                           const std::string& content_type, int max_seconds, bool url_secret) {
@@ -191,7 +220,7 @@ HttpResponse http_request(const std::string& method, const std::string& url,
     }
     // A secret address goes in a config file of its own (-K, owner-only as the others): url = "...", with \ and "
     // escaped as that file's quoting wants.
-    const std::string url_path = url_secret ? temp_path("nx_http_url_") : std::string();
+    const std::string url_path = url_secret ? temp_path(kSecretUrlPrefix) : std::string();
     if (url_secret) {
         std::string quoted;
         for (char c : url) {
@@ -200,6 +229,7 @@ HttpResponse http_request(const std::string& method, const std::string& url,
         }
         if (!write_file(url_path, "url = \"" + quoted + "\"\n")) {
             fs::remove(out_path, ec), fs::remove(hdr_path, ec), fs::remove(body_path, ec), fs::remove(req_hdr_path, ec);
+            fs::remove(url_path, ec);  // what part of it was written
             r.error = "could not write the request";
             return r;
         }
