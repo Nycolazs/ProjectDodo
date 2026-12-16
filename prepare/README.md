@@ -8,7 +8,7 @@ said and left alone).
 ```
 acnh_prepare --exefs DIR --romfs DIR [--dlc DIR[:index]]... --out DIR [--platforms this|all|linux-x64,windows-x64,macos-arm64,android-arm64]
              [--no-60fps] [--in-place] [--smaller-textures] [--zig PATH] [--zig-lib DIR] [--shader-tool PATH] [--cache DIR] [--jobs N]
-             [--x86-level v2|v3]
+             [--x86-level v2|v3] [--gen-only] [--keep-gen]
 acnh_prepare GAME --out DIR ...      GAME: one folder holding exefs/ and romfs/ (or an emulator's dump folder)
 ```
 
@@ -53,6 +53,10 @@ the size; the player's extracted files are only read, so not with `--in-place`. 
 so the next preparation keeps that pack, or packs it again when the choice changed.
 `--progress` writes `progress 0.42 <stage>` lines: that is how RecompLauncher runs it (`recomplauncher.json`). `NX_PREPARE_SKIP_RECOMP=1` (tests): no recompile; the compile builds `gen/` as it is when
 there is one (`tools/make_fake_gen.py`'s stand-in).
+`--gen-only` and `--keep-gen` (off by default) are for a port that compiles the game's code into its own build instead
+of loading a library from the game folder (`docs/PORTING.md`): `--gen-only` stops at the recompiled C++ in `gen/`, with
+no Compile stage and no zig needed; `--keep-gen` builds the libraries as usual and keeps `gen/` after them. With either,
+the recompile runs even when the chosen platforms' libraries are already built.
 
 The stages overwrite and delete `gen/` and `spirv/`, so a game folder (in place or not) whose `gen/` or `spirv/` the
 preparation did not make is refused: they carry its mark (`.acnhrecomp_prepare`), or `gen/recomp_source.txt`, or are in

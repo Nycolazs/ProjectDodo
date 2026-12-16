@@ -55,6 +55,13 @@ struct Options {
     // (a stand-in, tools/make_fake_gen.py), else nothing (the folder then has no library). Synthetic modules are no
     // real program.
     bool skip_recompile = false;
+    // For a platform that compiles the game's code into its own build instead of loading a library from the game
+    // folder (a console port, docs/PORTING.md). gen_only: the recompile writes <out>/gen and no library is built for
+    // any platform (no Compile stage, no zig needed); gen/ stays. keep_gen: the libraries are built as usual and gen/
+    // stays after them. Either one recompiles even when the chosen platforms' libraries are already built (gen/ is
+    // what is asked for). Off by default: the C++ is removed once the libraries are built.
+    bool gen_only = false;
+    bool keep_gen = false;
     // The check's other settings (verify_nso, walk_romfs, expect_files / expect_bytes, versions_text); its dlc and
     // dlc_index are the ones above.
     nx::prepare::ProbeOptions probe;

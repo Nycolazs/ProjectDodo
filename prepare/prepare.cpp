@@ -315,7 +315,9 @@ public:
     void run() {
         check();
         exefs();
-        const bool built = !fs::exists(gen_ / "main" / "table.cpp") && chosen_libraries_built();
+        // --gen-only and --keep-gen ask for gen/: the libraries being built already does not skip the recompile
+        const bool built = !o_.gen_only && !o_.keep_gen && !fs::exists(gen_ / "main" / "table.cpp") &&
+                           chosen_libraries_built();
         bool variant = o_.variant_60fps;
         if (built) {
             log("every platform chosen has its library built from this main for this version of Project Dodo: kept");
@@ -335,7 +337,11 @@ public:
         }
         shaders();
         packs();
-        if (!built && fs::exists(gen_ / "main" / "table.cpp")) {
+        if (o_.gen_only) {
+            log(std::string("gen only (--gen-only): ") +
+                (fs::exists(gen_ / "main" / "table.cpp") ? "the code is in gen/, no library is built"
+                                                         : "no code in gen/, no library is built"));
+        } else if (!built && fs::exists(gen_ / "main" / "table.cpp")) {
             int rc = compile_all(false);
             // Not when the toolchain itself is at fault: without the variant it fails the same way after a second full
             // cycle, or, if the fault was passing, the libraries come out without 60 FPS and are kept so.
@@ -524,6 +530,7 @@ private:
         log("platforms: " + join(targets_));
         bool compile = !chosen_libraries_built() || fs::exists(gen_ / "main" / "table.cpp");
         if (skip_recompile_ && !fs::exists(gen_ / "main" / "table.cpp")) compile = false;
+        if (o_.gen_only) compile = false;  // the C++ alone: no library, so no zig
         if (compile) {
             if (o_.zig.empty()) refuse("the toolchain (zig) that compiles the game's code is missing");
             if (std::string why = gl::check_toolchain(o_.zig, o_.zig_lib); !why.empty()) refuse(why);
@@ -1233,7 +1240,8 @@ private:
             fs::remove_all(out_ / "game" / t.name, ec);
             log(std::string(t.name) + ": its library was built from another version of the game (" + id + "), removed");
         }
-        fs::remove_all(gen_, ec);  // the libraries are built: the C++ is no longer needed
+        if (o_.keep_gen) log("gen/ kept (--keep-gen)");
+        else fs::remove_all(gen_, ec);  // the libraries are built: the C++ is no longer needed
         if (own_cache) fs::remove_all(cache, ec);
         progress(1);
         return 0;

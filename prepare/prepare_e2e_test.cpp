@@ -593,6 +593,24 @@ static int base(const fs::path& src, const fs::path& work, const fs::path& cli, 
     r = run_prep(compile);
     CHECK(r.last.rc == 2 && r.last.error.find("is damaged") != std::string::npos);
 
+    std::puts("gen only: the C++ in gen/ is kept and no library is built, so no zig is needed");
+    const fs::path outg = work / "out_gen";
+    r = run_prep(base_options(in, outg, tool));
+    CHECK(r.last.rc == 0);
+    // the recompile's output as it leaves it (the synthetic modules are no program to recompile): a stand-in
+    write_text(outg / "gen" / "main" / "table.cpp", "// the recompiled main\n");
+    write_text(outg / "gen" / "recomp_source.txt", "a stand-in\n");
+    r = run_prep(base_options(in, outg, tool));  // built as usual: zig is needed
+    CHECK(r.last.rc == 2 && r.last.error.find("toolchain (zig)") != std::string::npos);
+    prep::Options gen_only = base_options(in, outg, tool);
+    gen_only.gen_only = true;
+    r = run_prep(gen_only);
+    CHECK(r.last.rc == 0 && r.last.stage == prep::Stage::Done && r.last.overall == 1.0);
+    CHECK(!r.stages.count(prep::Stage::Compile));
+    CHECK(r.log.find("gen only (--gen-only): the code is in gen/, no library is built") != std::string::npos);
+    CHECK(text(outg / "gen" / "main" / "table.cpp") == "// the recompiled main\n");
+    CHECK(!fs::exists(outg / "game") && fs::exists(outg / ".import" / "complete") && fs::exists(outg / "romfs.pak"));
+
     std::puts("acnh_prepare: --exefs, --romfs, --dlc DIR:index, --out");
     set_env("NX_PREPARE_SKIP_RECOMP", "1");
     const fs::path out2 = work / "out2";
@@ -601,6 +619,13 @@ static int base(const fs::path& src, const fs::path& work, const fs::path& cli, 
     CHECK(rc == 0);
     check_folder(in, out2, false, 2, hhp);
     CHECK(!fs::exists(out2 / "aoc" / "1") && !fs::exists(out2 / "aoc" / "1000"));
+
+    std::puts("acnh_prepare --gen-only, --keep-gen: off by default");
+    const std::string no_zig = " --platforms this --zig " + q(work / "nowhere" / "zig") + " --shader-tool " + q(tool);
+    CHECK(sh(q(cli) + " --out " + q(outg) + no_zig) == 2);  // the code in gen/ would be built: no zig there
+    CHECK(sh(q(cli) + " --out " + q(outg) + " --keep-gen" + no_zig) == 2);  // the same, gen/ kept after
+    CHECK(sh(q(cli) + " --out " + q(outg) + " --gen-only" + no_zig) == 0);
+    CHECK(text(outg / "gen" / "main" / "table.cpp") == "// the recompiled main\n" && !fs::exists(outg / "game"));
 
     std::puts("acnh_prepare GAME --in-place: the RomFS stays loose where it is");
     const fs::path in2 = work / "in2" / "ACNH";
@@ -1133,6 +1158,22 @@ static int zig(const fs::path& src, const fs::path& work, const fs::path& tool, 
     CHECK(r.last.rc == 0 && !r.stages.count(prep::Stage::Compile));
     CHECK(r.log.find("its library built from this main for this version of Project Dodo: kept") != std::string::npos);
     CHECK(fs::last_write_time(lib) == lib_time);
+
+    std::puts("--keep-gen: the library kept, and gen/ after the Compile stage; without it gen/ goes");
+    if (sh("\"" + python + "\" -I " + q(src / "tools" / "make_fake_gen.py") + " " + q(out) + " 24") != 0) {
+        std::puts("FAIL: tools/make_fake_gen.py");
+        return 1;
+    }
+    prep::Options keep = o;
+    keep.keep_gen = true;
+    r = run_prep(keep);
+    CHECK(r.last.rc == 0 && r.stages.count(prep::Stage::Compile));
+    CHECK(r.log.find("its library is already built from this game's main, kept") != std::string::npos);
+    CHECK(r.log.find("gen/ kept (--keep-gen)") != std::string::npos);
+    CHECK(fs::exists(out / "gen" / "main" / "table.cpp") && fs::last_write_time(lib) == lib_time);
+    r = run_prep(o);
+    CHECK(r.last.rc == 0 && !fs::exists(out / "gen") && fs::last_write_time(lib) == lib_time);
+    check_folder(in, out, false, 0, {});
 
     std::puts("cancel while compiling: zig stops with every compiler it started; prepared again, it ends (in a folder "
               "named with accents)");

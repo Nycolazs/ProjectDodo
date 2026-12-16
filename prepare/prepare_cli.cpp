@@ -79,6 +79,9 @@ const char* kUsage =
     "  --jobs N            compile jobs (default: the cores, as many as the memory holds)\n"
     "  --x86-level v2|v3   the level of the x86-64 platforms' code: v3 (AVX2, FMA: Intel Haswell, AMD Zen and newer)\n"
     "                      or v2 (SSE4.2: older processors); default: this computer's processor's\n"
+    "  --gen-only          the recompiled C++ only, in <out>/gen: no library is built for any platform (no zig\n"
+    "                      needed), for a port that compiles the game's code into its own build (docs/PORTING.md)\n"
+    "  --keep-gen          the libraries built as usual, and <out>/gen kept after them (removed by default)\n"
     "  --progress          lines for a program that starts this one: \"progress 0.42 what is being done\" (0 to 1, at\n"
     "                      least every 30 s; recomplauncher.json)\n"
     "\n"
@@ -238,6 +241,10 @@ int main(int argc_, char** argv_) {
             o.in_place = true;
         } else if (a == "--smaller-textures") {
             o.smaller_textures = true;
+        } else if (a == "--gen-only") {
+            o.gen_only = true;
+        } else if (a == "--keep-gen") {
+            o.keep_gen = true;
         } else if (a == "--progress") {
             progress = true;
         } else if (a == "--zig") {
