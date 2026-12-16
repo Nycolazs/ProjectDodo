@@ -4546,7 +4546,9 @@ void crash_popup() {
     if (g_crash_state != 2) return;
     if (!ImGui::IsPopupOpen("crash_report")) ImGui::OpenPopup("crash_report"), g_crash_view = false;
     const ImVec2 ds = ImGui::GetIO().DisplaySize;
+    // Centred every frame: it grows when the report is shown.
     ImGui::SetNextWindowSize(ImVec2(std::min(ds.x * 0.9f, S(620)), 0));
+    ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, ds.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     if (!ImGui::BeginPopupModal("crash_report", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize)) return;
     ImGui::PushTextWrapPos(0);
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kInk));
@@ -4558,7 +4560,9 @@ void crash_popup() {
     ImGui::Dummy(ImVec2(0, S(6)));
     // Exactly what would be sent: the attachment as it is (the embed is its first lines, cut short).
     if (g_crash_view) {
-        ImGui::BeginChild("##crash_text", ImVec2(0, std::min(ds.y * 0.45f, S(300))), ImGuiChildFlags_Borders,
+        // What the window has left under the texts and above the buttons.
+        const float room = ds.y - S(24) - ImGui::GetCursorPosY() - ImGui::GetFrameHeightWithSpacing() - S(40);
+        ImGui::BeginChild("##crash_text", ImVec2(0, std::clamp(room, S(60), S(300))), ImGuiChildFlags_Borders,
                           ImGuiWindowFlags_HorizontalScrollbar);
         ImGui::SetWindowFontScale(0.86f);
         ImGui::TextUnformatted(g_crash.report.text.data(), g_crash.report.text.data() + g_crash.report.text.size());

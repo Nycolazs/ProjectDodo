@@ -1887,7 +1887,9 @@ void crash_popup(const ImVec2& ds) {
     ImGui::Dummy(ImVec2(0, 6 * g_scale));
     // Exactly what would be sent: the attachment as it is (the embed is its first lines, cut short).
     if (g_crash_view) {
-        ImGui::BeginChild("##crash_text", ImVec2(0, std::min(ds.y * 0.42f, 320.0f * g_scale)), ImGuiChildFlags_Borders,
+        // What the window has left under the texts and above the buttons.
+        const float room = ds.y - 32.0f * g_scale - ImGui::GetCursorPosY() - ImGui::GetFrameHeightWithSpacing() - 40.0f * g_scale;
+        ImGui::BeginChild("##crash_text", ImVec2(0, std::clamp(room, 60.0f * g_scale, 320.0f * g_scale)), ImGuiChildFlags_Borders,
                           ImGuiWindowFlags_HorizontalScrollbar);
         ImGui::SetWindowFontScale(0.86f);
         ImGui::TextUnformatted(g_crash.report.text.data(), g_crash.report.text.data() + g_crash.report.text.size());
