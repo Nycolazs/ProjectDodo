@@ -798,6 +798,20 @@ static void test_romfs_pak() {
               read_all(g_tmp / "unpacked4" / "a" / "b") == Bytes({'X'}));
     }
     CHECK(!read_romfs_pak_index(s(g_tmp / "nowhere.pak"), back, err) && !read_romfs_pak_index(s(t / "Z"), back, err));
+    // a file that can't be read (not there, a folder: its size, opening it) is told apart from a damaged pack
+    // (the probe: prepare.romfs.unreadable, not prepare.romfs.pak_damaged)
+    bool unreadable = false;
+    CHECK(!read_romfs_pak_index(s(g_tmp / "nowhere.pak"), back, err, &unreadable) && unreadable);
+    fs::create_directories(g_tmp / "folder.pak");
+    unreadable = false;
+    CHECK(!read_romfs_pak_index(s(g_tmp / "folder.pak"), back, err, &unreadable) && unreadable);
+    unreadable = true;
+    CHECK(!read_romfs_pak_index(s(g_tmp / "short.pak"), back, err, &unreadable) && !unreadable &&
+          err.find("past its end") != std::string::npos);
+    unreadable = true;
+    CHECK(!read_romfs_pak_index(s(g_tmp / "inside.pak"), back, err, &unreadable) && !unreadable);
+    unreadable = true;
+    CHECK(read_romfs_pak_index(s(mine), back, err, &unreadable) && !unreadable);
 }
 
 static void test_spirv_pak() {

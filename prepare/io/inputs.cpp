@@ -548,10 +548,13 @@ private:
         if (!pak_.empty()) {  // a game folder prepared before: its romfs.pak's index
             info.path = str(pak_);
             // read as the preparation copies files out of it (romfs_pak.h): a pack cut short or otherwise damaged
-            // is refused here, before anything is made from it
+            // is refused here, before anything is made from it; one that can't be read (permissions, a disk) is said
+            // so, not taken for damaged
             RomfsPakLayout l;
             std::string why;
-            if (!read_romfs_pak_index(str(pak_), l, why)) return add("prepare.romfs.pak_damaged", {why}, info.path);
+            bool unreadable = false;
+            if (!read_romfs_pak_index(str(pak_), l, why, &unreadable))
+                return add(unreadable ? "prepare.romfs.unreadable" : "prepare.romfs.pak_damaged", {why}, info.path);
             std::map<std::string, uint64_t> files;
             std::set<std::string> top;
             for (const RomfsPakEntry& e : l.files) {

@@ -554,8 +554,10 @@ private:
             // the probe read the same index (a damaged pack is refused there): refused here too, never kept
             np::RomfsPakLayout l;
             std::string why;
-            if (!np::read_romfs_pak_index(r_.romfs.path, l, why))
-                refuse("this game folder's romfs.pak is damaged (" + why + "). " + kPrepareFromDump);
+            bool unreadable = false;
+            if (!np::read_romfs_pak_index(r_.romfs.path, l, why, &unreadable))
+                refuse(unreadable ? "the RomFS cannot be read: " + why
+                                  : "this game folder's romfs.pak is damaged (" + why + "). " + kPrepareFromDump);
             size_t n = 0, in_shader = 0;  // files for the tool, of them in Shader/
             for (const np::RomfsPakEntry& f : l.files)
                 if (shader_input(f.path))

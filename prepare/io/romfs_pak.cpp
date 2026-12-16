@@ -276,28 +276,38 @@ bool safe_path(const std::string& p) {
 
 }  // namespace
 
-bool read_romfs_pak_index(const std::string& pak_path, RomfsPakLayout& out, std::string& error) {
+bool read_romfs_pak_index(const std::string& pak_path, RomfsPakLayout& out, std::string& error, bool* unreadable) {
     out = {};
+    if (unreadable) *unreadable = false;
+    const auto cannot = [&](const std::string& why) {
+        if (unreadable) *unreadable = true;
+        return error = why, false;
+    };
     std::error_code ec;
     const uint64_t file_size = fs::file_size(u8(pak_path), ec);
-    if (ec) return error = pak_path + ": " + ec.message(), false;
+    if (ec) return cannot(pak_path + ": " + ec.message());
     FILE* f = detail::open_file(u8(pak_path), "rb");
-    if (!f) return error = "cannot open " + pak_path + ": " + std::strerror(errno), false;
+    if (!f) return cannot("cannot open " + pak_path + ": " + std::strerror(errno));
     std::unique_ptr<FILE, int (*)(FILE*)> hold(f, std::fclose);
     std::setvbuf(f, nullptr, _IOFBF, 1 << 16);
+    // a read short of what the index says: an error reading (unreadable), else the file ends there (damaged)
+    const auto short_read = [&](const char* what) {
+        if (std::ferror(f)) return cannot("cannot read " + pak_path + ": " + std::strerror(errno));
+        return error = pak_path + what, false;
+    };
     uint8_t h[12];
-    if (std::fread(h, 1, 12, f) != 12 || std::memcmp(h, "NXRP\x01\0\0\0", 8) != 0)
-        return error = pak_path + ": not a romfs.pak", false;
+    if (std::fread(h, 1, 12, f) != 12) return short_read(": not a romfs.pak");
+    if (std::memcmp(h, "NXRP\x01\0\0\0", 8) != 0) return error = pak_path + ": not a romfs.pak", false;
     const uint32_t count = detail::rd32(h + 8);
     uint64_t at = 12;
     out.files.reserve(std::min<uint32_t>(count, 1u << 20));
     for (uint32_t i = 0; i < count; i++) {
         uint8_t len[2], tail[16];
-        if (std::fread(len, 1, 2, f) != 2) return error = pak_path + ": its index is cut short", false;
+        if (std::fread(len, 1, 2, f) != 2) return short_read(": its index is cut short");
         RomfsPakEntry e;
         e.path.resize(size_t(len[0] | len[1] << 8));
         if (std::fread(e.path.data(), 1, e.path.size(), f) != e.path.size() || std::fread(tail, 1, 16, f) != 16)
-            return error = pak_path + ": its index is cut short", false;
+            return short_read(": its index is cut short");
         e.offset = detail::rd64(tail), e.size = detail::rd64(tail + 8);
         at += 2 + e.path.size() + 16;
         if (!safe_path(e.path)) return error = pak_path + ": a file of it has a path no folder can hold: " + e.path, false;
