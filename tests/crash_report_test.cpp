@@ -286,6 +286,17 @@ static void scrub_runtime_lines() {
                              "olsc: restored the Island Backup from Rustendo",
                              "olsc: cannot back up the island: disk full"})
         CHECK(s(kept) == kept);
+    // Paths the player picked anywhere (saves.cpp, ui/amiibo_importer.cpp): the file's extension alone.
+    CHECK(s(fmt("saves: imported %s", "C:\\Users\\x\\OneDrive - Contoso Ltd\\ACNH\\Zorbaville save.zip")) ==
+          "saves: imported <path>.zip");
+    CHECK(s(fmt("saves: imported %s", "/mnt/Zelphine's disk/saves/main")) == "saves: imported <path>");
+    CHECK(s(fmt("saves: exported to %s", "D:\\Backups Contoso\\Zorbaville 2026-12-01.zip")) ==
+          "saves: exported to <path>.zip");
+    CHECK(s(fmt("amiibo: picked %s", "/Volumes/Zelphine/amiibo/Raymond.bin")) == "amiibo: picked <path>.bin");
+    CHECK(s(fmt("amiibo: picked %s", "content://com.android.providers/document/primary%3AZelphine")) ==
+          "amiibo: picked <path>");
+    CHECK(s("saves: import failed: not a save") == "saves: import failed: not a save");
+
     // games/acnh/online.cpp: the Dodo Code, quoted.
     CHECK(s(fmt("online: %s, gate %d, %d of %d players, code '%s'", "hosting", 1, 2, 8, "HQ4XW")) ==
           "online: hosting, gate 1, 2 of 8 players, code '<dodo>'");
@@ -304,6 +315,10 @@ static void scrub_known_names() {
     fs::create_directories(d / "user" / "backups" / "con_ 0badf00d");  // a reserved name, made safe
     fs::create_directories(d / "user" / "backups" / "Unnamed island 00000000");
     fs::create_directories(d / "user" / "device_save");
+    fs::create_directories(d / "user" / "backups" / "save-link-fix" / "Quuxholm 2026-12-01 10-20-30 (2)");
+    fs::create_directories(d / "user" / "profiles" / "island-2" / "device_save");
+    // An island with a '?' in its name and no backup: its folder name (save_unlink.cpp) is "Why_Not".
+    put(d / "user" / "profiles" / "island-2" / "device_save" / "landname.dat", std::string("W\0h\0y\0?\0N\0o\0t\0", 14));
     // landname.dat: UTF-16LE, "Café" (the save in play may have no backup yet).
     put(d / "user" / "device_save" / "landname.dat", std::string("C\0a\0f\0\xe9\0\0\0", 10));
     put(d / "rustendo_network_account.json", "{\"access_token\":\"x\",\"username\":\"nook_fan42\",\"friend_code\":\"1\"}");
@@ -321,6 +336,10 @@ static void scrub_known_names() {
     CHECK(s("game: welcome back to Zorbaville, ZELPHINE!", ctx) == "game: welcome back to <island>, <player>!");
     CHECK(s("x: Pallet Town and Pallet, Caf\xc3\xa9 Bo", ctx) == "x: <island> and Pallet, <island> <player>");
     CHECK(s("friend nook_fan42 joined", ctx) == "friend <user> joined");
+    CHECK(s(fmt("save_unlink: unaltered save kept in %s", "/g/user/backups/save-link-fix/Why_Not 2026-12-01 10-20-30"),
+            ctx) == "save_unlink: unaltered save kept in /g/user/backups/save-link-fix/<island> 2026-12-01 10-20-30");
+    CHECK(s("island Why?Not and Quuxholm", ctx) == "island <island> and <island>");
+    CHECK(s("backups/save-link-fix/", ctx) == "backups/save-link-fix/");
     CHECK(s("Bob booked a boat", ctx) == "Bob booked a boat");  // a short name only as a word
     CHECK(s("input: player 1: Xbox pad", ctx) == "input: player 1: Xbox pad");
     // check() collects them itself.

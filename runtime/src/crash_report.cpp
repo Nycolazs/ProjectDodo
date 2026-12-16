@@ -355,6 +355,27 @@ void between(std::string& line, const char* key, const char* until, const char* 
     line = line.substr(0, s) + with + line.substr(e);
 }
 
+// A path the player chose, from `key` to the end of the line, as <path> with its file's extension alone
+// ("<path>.zip"): its folders may name anyone (OneDrive - <company>, a drive's label).
+void chosen_path(std::string& line, const char* key) {
+    const size_t at = lower(line).find(key);
+    if (at == std::string::npos) return;
+    const size_t s = at + std::strlen(key);
+    std::string_view p(line);
+    p.remove_prefix(s);
+    if (p.empty()) return;
+    const size_t slash = p.find_last_of("/\\");
+    const std::string_view file = slash == std::string_view::npos ? p : p.substr(slash + 1);
+    const size_t dot = file.rfind('.');
+    std::string ext;
+    if (dot != std::string_view::npos && dot > 0 && file.size() - dot - 1 <= 8 && file.size() - dot - 1 > 0) {
+        ext = std::string(file.substr(dot));
+        for (size_t k = 1; k < ext.size(); k++)
+            if (!std::isalnum(static_cast<unsigned char>(ext[k]))) ext.clear();
+    }
+    line = line.substr(0, s) + "<path>" + ext;
+}
+
 // The word after `key` as `with`, when `key` starts a word.
 void word_after(std::string& line, const char* key, const char* with) {
     std::string l = lower(line);
@@ -403,6 +424,10 @@ std::string scrub_names(const std::string& text) {
             between(line, "olsc: island backup ", " stored on rustendo", "<backup>", "not stored");
         }
         if (starts_with(head, "am: playerselect")) rest_after(line, " -> ", "<player>");  // svc_am.cpp
+        // Paths the player picked, anywhere on the disk (saves.cpp, ui/amiibo_importer.cpp).
+        if (starts_with(head, "saves: imported ")) chosen_path(line, "saves: imported ");
+        if (starts_with(head, "saves: exported to ")) chosen_path(line, "saves: exported to ");
+        if (starts_with(head, "amiibo: picked ")) chosen_path(line, "amiibo: picked ");
         if (starts_with(head, "online:")) quoted_after(line, "code '", "<dodo>", '\'');  // games/acnh/online.cpp
         out += line;
         if (nl) out += '\n';
@@ -791,16 +816,39 @@ void collect_names(const std::string& data_dir, ScrubContext& ctx) {
         if (line.size() > 33 && line[32] == ' ') add(line.substr(33), "<player>");
     if (const char* n = std::getenv("NX_USER_NAME")) add(n, "<player>");
     // The islands: the save in play's name and the save profiles', and the backup folders' (saves.cpp island_folder).
+    // An island's name as a folder has it (saves.cpp island_folder, save_unlink.cpp backup_unaltered).
+    auto add_island = [&](const std::string& n) {
+        add(n, "<island>");
+        std::string safe = n;
+        for (char& ch : safe)
+            if (static_cast<unsigned char>(ch) < 0x20 || std::strchr("<>:\"/\\|?*", ch)) ch = '_';
+        while (!safe.empty() && (safe.back() == ' ' || safe.back() == '.')) safe.pop_back();
+        add(safe, "<island>");
+    };
+    auto folder_name = [](const fs::path& p) {
+        auto u = p.filename().u8string();
+        return std::string(u.begin(), u.end());
+    };
     std::error_code ec;
-    add(land_name(user / "device_save"), "<island>");
+    add_island(land_name(user / "device_save"));
     for (fs::directory_iterator it(user / "profiles", ec), end; !ec && it != end; it.increment(ec))
-        add(land_name(it->path() / "device_save"), "<island>");
+        add_island(land_name(it->path() / "device_save"));
+    ec.clear();
+    // save_unlink.cpp: backups/save-link-fix/<island> <YYYY-MM-DD HH-MM-SS>[ (n)].
+    for (fs::directory_iterator it(user / "backups" / "save-link-fix", ec), end; !ec && it != end; it.increment(ec)) {
+        std::string folder = folder_name(it->path());
+        if (folder.size() > 4 && folder.compare(folder.size() - 4, 4, ".tmp") == 0) folder.resize(folder.size() - 4);
+        if (const size_t n = folder.rfind(" ("); !folder.empty() && folder.back() == ')' && n != std::string::npos)
+            folder.resize(n);
+        if (folder.size() > 20 && folder[folder.size() - 20] == ' ' && digit(folder[folder.size() - 19]))
+            add(folder.substr(0, folder.size() - 20), "<island>");
+    }
     ec.clear();
     for (fs::directory_iterator it(user / "backups", ec), end; !ec && it != end; it.increment(ec)) {
         std::error_code e2;
         if (!it->is_directory(e2)) continue;
-        auto u = it->path().filename().u8string();
-        std::string folder(u.begin(), u.end());
+        std::string folder = folder_name(it->path());
+        if (folder == "save-link-fix") continue;  // save_unlink.cpp's, above
         // "<island> <hash>" (saves.cpp): the island's name, and a reserved one's without the '_' it was given.
         const size_t sp = folder.rfind(' ');
         bool hashed = sp != std::string::npos && sp > 0 && folder.size() - sp - 1 >= 4;
