@@ -47,6 +47,8 @@ bool ui_text_field();
 bool ui_wants_mouse();
 void ui_toggle();
 void ui_open_online();  // the settings screen, on its Online page: from any thread
+// Any thread: the settings screen opened for the crash report's question (settings.cpp). True when it was closed.
+bool ui_crash_prompt();
 void ui_must_quit();    // any thread: the save was swapped under the game; the settings screen opens and only offers to quit
 // Any thread: a short message over the game for a few seconds (the screenshot key: "Screenshot saved: <file>").
 void ui_notice(const std::string& text, float seconds = 2.5f);

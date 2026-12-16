@@ -6,6 +6,9 @@ struct ImFont;
 namespace nx::ui {
 
 void settings_show_online();  // the next time the screen opens: its Online page
+// Once, at the first picture (any thread): a crash marker left by the last session is asked about, sent or dropped
+// (crash_report.h). Nothing in a build without the reports' address.
+void settings_crash_check();
 void settings_must_quit();    // any thread: from now on the screen only offers to quit (see g_must_quit)
 bool settings_swapping();      // an import or a restore is changing the save files
 bool settings_quit_pending();  // that is so: the screen stays open

@@ -39,6 +39,7 @@
 #include "brand.h"
 #include "bug_report.h"
 #include "config.h"
+#include "crash_report.h"
 #include "touch_layout.h"
 #include "display_choice.h"
 #include "game_clock.h"
@@ -1862,6 +1863,64 @@ void page_saves() {
     }
 }
 
+// The question after a crash (crash_report.h), over the settings screen at the next start's first picture: what would
+// be sent can be read first; Send, Don't send or Always send. The check and the sending run on threads of their own.
+std::atomic<bool> g_crash_ask{false};      // the question is up
+std::atomic<bool> g_crash_close{false};    // answered: the screen closes (it was opened for the question)
+bool g_crash_closes_screen = false;        // set before g_crash_ask
+crash_report::Pending g_crash;              // written before g_crash_ask, read by the screen's thread after
+bool g_crash_view = false;
+
+void crash_popup(const ImVec2& ds) {
+    if (!g_crash_ask) return;
+    if (!ImGui::IsPopupOpen("crash_report")) ImGui::OpenPopup("crash_report"), g_crash_view = false;
+    const float width = std::max(1.0f, std::min(620.0f * g_scale, ds.x - 32.0f * g_scale));
+    ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, ds.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0), ImVec2(width, ds.y - 32.0f * g_scale));
+    if (!ImGui::BeginPopupModal("crash_report", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar))
+        return;
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kThemeInk), "%s", tr("crash.title"));
+    ImGui::Dummy(ImVec2(0, 4 * g_scale));
+    ImGui::TextWrapped("%s", tr("crash.desc"));
+    ImGui::PopTextWrapPos();
+    ImGui::Dummy(ImVec2(0, 6 * g_scale));
+    // Exactly what would be sent: the attachment as it is (the embed is its first lines, cut short).
+    if (g_crash_view) {
+        ImGui::BeginChild("##crash_text", ImVec2(0, std::min(ds.y * 0.42f, 320.0f * g_scale)), ImGuiChildFlags_Borders,
+                          ImGuiWindowFlags_HorizontalScrollbar);
+        ImGui::SetWindowFontScale(0.86f);
+        ImGui::TextUnformatted(g_crash.report.text.data(), g_crash.report.text.data() + g_crash.report.text.size());
+        ImGui::SetWindowFontScale(1.0f);
+        ImGui::EndChild();
+        ImGui::Dummy(ImVec2(0, 6 * g_scale));
+    }
+    const bool view = theme_button(tr(g_crash_view ? "crash.hide" : "crash.view"));
+    ImGui::SetItemDefaultFocus();  // A pressed at once shows the report: it sends nothing
+    if (view) g_crash_view = !g_crash_view;
+    ImGui::SameLine();
+    const bool send = theme_button(tr("crash.send"), ImVec2(0, 0), kThemeLeaf);
+    ImGui::SameLine();
+    const bool always = theme_button(tr("crash.always"));
+    ImGui::SameLine();
+    const bool no = theme_button(tr("crash.dont_send"));
+    if (send || always || no) {
+        const std::string dir = plat::data_root();
+        if (no) {
+            crash_report::dismiss(dir, g_crash.marker);
+        } else {
+            if (always) config_set(crash_report::kConfigKey, "always"), save_settings();
+            crash_report::send_async(dir, g_crash, crash_report::url(), crash_report::https_sender());
+            ui_notice(tr("crash.thanks"), 4.0f);
+        }
+        g_crash_ask = false;
+        g_crash_view = false;
+        if (g_crash_closes_screen) g_crash_close = true;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
 // A problem report (bug_report.h), written on a thread: zipping a long log takes a moment.
 std::atomic<int> g_report{0};  // 0 none, 1 writing, 2 written, 3 failed
 std::mutex g_report_lock;
@@ -1874,6 +1933,15 @@ void report_section() {
     ImGui::Dummy(ImVec2(0, 4 * g_scale));
     ImGui::TextColored(ImVec4(0.42f, 0.31f, 0.21f, 1), "%s", tr("report.title"));
     if (failed_before) ImGui::TextColored(ImVec4(0.80f, 0.33f, 0.30f, 1), "%s", tr("report.prev_failed"));
+    // What the next start does after a crash (crash_report.h): only in a build that has the reports' address.
+    if (crash_report::enabled()) {
+        row("crash.report", "crash.report.desc", [&](float w) {
+            combo(crash_report::kConfigKey, "ask",
+                  {{"ask", tr("crash.report.ask")}, {"always", tr("crash.report.always")}, {"never", tr("crash.report.never")}},
+                  w);
+        });
+        ImGui::Dummy(ImVec2(0, 4 * g_scale));
+    }
     ImGui::TextWrapped("%s", tr("report.desc"));
     int state = g_report.load();
     if (state == 1) {
@@ -2530,6 +2598,7 @@ bool settings_draw(float scale, ImFont* title, float opening) {
             g_quit_confirm = false, ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
+    crash_popup(ds);
     if (g_must_quit) ImGui::OpenPopup("must_quit");
     if (ImGui::BeginPopupModal("must_quit", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
         ImGui::TextWrapped("%s", tr("saves.import.ok"));
@@ -2542,9 +2611,30 @@ bool settings_draw(float scale, ImFont* title, float opening) {
         (ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
          (!back_to_sidebar && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))))
         open = false;
+    if (g_crash_close.exchange(false)) open = false;
+    if (g_crash_ask) open = true;  // the question stays until it is answered
     if (g_must_quit) open = true;
     ImGui::End();
     return open;
+}
+
+void settings_crash_check() {
+    if (!crash_report::enabled()) return;
+    static std::atomic_flag once = ATOMIC_FLAG_INIT;
+    if (once.test_and_set()) return;
+    std::thread([] {
+        const std::string dir = plat::data_root();
+        const crash_report::Policy policy = crash_report::parse_policy(config_get(crash_report::kConfigKey, "ask"));
+        crash_report::Pending p = crash_report::check(dir, policy, true, crash_report::now_unix());
+        if (p.action == crash_report::Action::Send) {
+            crash_report::send_async(dir, p, crash_report::url(), crash_report::https_sender());
+        } else if (p.action == crash_report::Action::Ask) {
+            log("crash report: the last session crashed: asking whether to send its report");
+            g_crash = std::move(p);
+            g_crash_closes_screen = ui_crash_prompt();
+            g_crash_ask = true;
+        }
+    }).detach();
 }
 
 void settings_hint(float scale, float t) {

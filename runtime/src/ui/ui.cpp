@@ -1080,7 +1080,16 @@ void ui_screenshot_saved(const std::string& file) {
 
 void ui_picture_shown() {
     using namespace std::chrono;
-    if (!g_picture_ns) g_picture_ns = duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count();
+    if (g_picture_ns) return;
+    g_picture_ns = duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count();
+    settings_crash_check();  // where a player who started the game directly lands first after a crash
+}
+
+bool ui_crash_prompt() {
+    g_first_hint = false;
+    const bool was = g_visible.exchange(true);
+    if (!was) log("ui: settings opened for the crash report's question");
+    return !was;
 }
 
 void ui_open_online() {
