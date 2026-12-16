@@ -27,6 +27,7 @@
 #include "kernel.h"
 #include "config.h"
 #include "bug_report.h"
+#include "crash_report.h"
 #include "platform.h"
 #include "platform_sdl.h"
 
@@ -85,6 +86,7 @@ bool start_thread(ThreadFn fn, void* arg, size_t stack_size) {
 
 void exit_thread() { ExitThread(0); }
 void exit_process(int code) {
+    if (code == 0) nx::crash_report::wait_sends_at_exit();  // a normal end only, never a crash's
     std::fflush(nullptr);
     ExitProcess(UINT(code));
 }

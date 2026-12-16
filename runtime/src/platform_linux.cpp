@@ -55,6 +55,7 @@
 #include "mouse_hide.h"
 #include "pad_keys.h"
 #include "hd_haptics.h"
+#include "crash_report.h"
 #include "platform.h"
 #include "sdl_audio_frame.h"
 #include "sdl_audio_queue.h"
@@ -180,6 +181,7 @@ bool start_thread(ThreadFn fn, void* arg, size_t stack_size) {
 
 void exit_thread() { pthread_exit(nullptr); }
 void exit_process(int code) {
+    if (code == 0) nx::crash_report::wait_sends_at_exit();  // a normal end only, never a crash's
     std::fflush(nullptr);
     _exit(code);
 }

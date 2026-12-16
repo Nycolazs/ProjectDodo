@@ -60,6 +60,7 @@
 #include "mouse_hide.h"
 #include "pad_keys.h"
 #include "hd_haptics.h"
+#include "crash_report.h"
 #include "platform.h"
 #include "sdl_audio_frame.h"
 #include "sdl_audio_queue.h"
@@ -202,7 +203,10 @@ bool start_thread(ThreadFn fn, void* arg, size_t stack_size) {
 }
 
 void exit_thread() { pthread_exit(nullptr); }
-void exit_process(int code) { _exit(code); }
+void exit_process(int code) {
+    if (code == 0) nx::crash_report::wait_sends_at_exit();  // a normal end only, never a crash's
+    _exit(code);
+}
 
 void sleep_ns(int64_t ns) {
     timespec ts{time_t(ns / 1000000000), long(ns % 1000000000)};

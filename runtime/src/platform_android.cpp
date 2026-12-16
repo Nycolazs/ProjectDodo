@@ -55,6 +55,7 @@
 #include "game_clock.h"
 #include "kernel.h"
 #include "nfp_host.h"
+#include "crash_report.h"
 #include "platform.h"
 #include "config.h"
 #include "driver_trial.h"
@@ -170,7 +171,7 @@ bool start_thread(ThreadFn fn, void* arg, size_t stack_size) {
 
 void exit_thread() { pthread_exit(nullptr); }
 void exit_process(int code) {
-    if (code == 0) driver_trial_left();
+    if (code == 0) driver_trial_left(), nx::crash_report::wait_sends_at_exit();  // a normal end only
     nx::log_flush();
     _exit(code);
 }
