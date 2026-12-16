@@ -463,7 +463,11 @@ void cpu_profile_register(const char* name);  // cpu_profile.cpp
 static void thread_main(void* p) {
     KThread* t = static_cast<KThread*>(p);
     t_self = t;
-    t->host_tid = plat::current_thread_id();
+    {
+        std::lock_guard lk(g_k);  // with svcSetThreadCoreMask: a core set meanwhile is not lost
+        t->host_tid = plat::current_thread_id();
+        plat::set_guest_core(t->host_tid, std::max(t->core, 0));  // -2: the process's default core
+    }
     char name[16];
     std::snprintf(name, sizeof name, "g%llx", (unsigned long long)t->id);
     plat::set_thread_name(name);
@@ -516,7 +520,9 @@ uint32_t create_main_thread(uint64_t stack_size) {
     auto t = new_thread(0, 0, stack + stack_size, 44, 0);
     t->started = true;
     t_self = t.get();
+    std::lock_guard lk(g_k);
     t->host_tid = plat::current_thread_id();
+    plat::set_guest_core(t->host_tid, 0);
     return t->handle;
 }
 
@@ -645,9 +651,14 @@ static void svc_impl(CPU& c, uint32_t imm, uint64_t pc) {
             c.x[2] = 0xF;
             break;
         }
-        case 0x0F:  // SetThreadCoreMask(handle, ideal core, mask)
+        case 0x0F: {  // SetThreadCoreMask(handle, ideal core, mask)
             rc = set_thread_core_mask(uint32_t(c.x[0]), int32_t(c.x[1]), c.x[2]);
+            // The host's placement follows (platform.h); a thread not started yet gets it at its start (thread_main).
+            std::lock_guard lk(g_k);
+            if (auto t = std::dynamic_pointer_cast<KThread>(handle_get(uint32_t(c.x[0]))); t && t->host_tid)
+                plat::set_guest_core(t->host_tid, std::max(t->core, 0));
             break;
+        }
         case 0x10:  // GetCurrentProcessorNumber
             c.x[0] = t_self ? uint32_t(std::max(t_self->core, 0)) : 0;
             return;

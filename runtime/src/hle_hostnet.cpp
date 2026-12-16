@@ -26,6 +26,7 @@
 
 #include "hle_ldn.h"
 #include "kernel.h"
+#include "platform.h"
 
 namespace nx {
 
@@ -842,6 +843,7 @@ int64_t do_recv(int fd, uint64_t buf, uint64_t n, int flags, uint64_t from, uint
     int host_flags = flags & kMsgPeek ? MSG_PEEK : 0;
     if (!datagram && (flags & kMsgWaitAll)) host_flags |= MSG_WAITALL;  // a datagram comes whole; Windows refuses it
     const auto start = Clock::now();
+    plat::prefault(buf, n);  // the host's kernel writes the guest's buffer (platform.h)
     for (;;) {
         if (h->closed) return fail(kEBADF);
         sockaddr_storage host{};

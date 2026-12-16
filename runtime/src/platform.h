@@ -73,6 +73,15 @@ void game_set_variant(bool on, uint64_t lo, uint64_t hi);  // Windows: the game 
 bool reserve(uint64_t addr, uint64_t size);  // exactly at addr, no access
 bool commit(uint64_t addr, uint64_t size);   // read/write
 void decommit(uint64_t addr, uint64_t size);
+// Makes [addr, addr + size) of committed guest memory present, called before a host system call writes guest memory
+// (hle_hostnet.cpp's recv). Where commit maps the pages only when the guest first touches them (the PS4:
+// platform_ps4.cpp), the OS kernel's own writes there would fail (EFAULT) instead of faulting them in. Elsewhere
+// committed memory is already present: nothing.
+#if defined(__ORBIS__)
+void prefault(uint64_t addr, uint64_t size);
+#else
+inline void prefault(uint64_t, uint64_t) {}
+#endif
 
 // ---- threads and time ----
 using ThreadFn = void (*)(void*);
@@ -99,6 +108,20 @@ int64_t current_thread_id();  // the host OS thread id
 bool profile(const int64_t* tids, const uint64_t* const* guest_lr, size_t count, int seconds, const std::string& path);  // the host thread's name (debuggers, profilers, top)
 uint64_t monotonic_ns();
 uint64_t thread_cpu_ns();  // the calling thread's CPU time; 0 where there is none to read
+// Placement on the host's cores, for a host with few cores to share among the guest's threads and the frame's (the
+// PS4: platform_ps4.cpp). Elsewhere the scheduler (and frame_stats.cpp's NX_AFFINITY on Android) decides: nothing.
+// set_guest_core: the guest thread on host thread `host_tid` runs on guest core `core` (0..3) from now on: at its start
+// and on svcSetThreadCoreMask (kernel.cpp), from any thread, under the kernel lock (so nothing of kernel.h in it).
+// place_frame_thread: the calling thread has frame role `role` (as frame_thread_tick: 0 replays and presents, 1 is the
+// game's main thread); called once per thread and role, on its first frame_thread_tick. A guest thread may have one
+// (NX_REPLAY_THREAD=0: the game's thread presents), after set_guest_core.
+#if defined(__ORBIS__)
+void set_guest_core(int64_t host_tid, int core);
+void place_frame_thread(int role);
+#else
+inline void set_guest_core(int64_t, int) {}
+inline void place_frame_thread(int) {}
+#endif
 
 // ---- files ----
 FILE* fopen_utf8(const std::string& path, const char* mode);
