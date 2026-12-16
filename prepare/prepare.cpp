@@ -286,6 +286,11 @@ void hooks_for(const std::string& build_id, std::string& text, std::string& repo
     }
 }
 
+// What a player does when the game folder cannot be prepared from itself (its romfs.pak).
+const char* const kPrepareFromDump =
+    "Prepare the game again from its extracted files: pick the folder that holds exefs/ and romfs/ (dump the game again "
+    "from your Switch if you no longer have them)";
+
 // Whether the shader tool reads this file of the RomFS (a path of romfs.pak): Shader/, Effect/, System/ and Layout/
 // whole, Swkbd/shader/*_Nx.arc.szs and the models' Model/*.Nin_NX_NVN.zs (the folders and files
 // tools/maxwell/spirv_harness/extract/Extractor.cs Run() and Models() open). What a game folder with only its romfs.pak
@@ -546,24 +551,23 @@ private:
         // A game folder with only its romfs.pak (the launcher says the extracted RomFS can go once it is prepared):
         // the files the tool reads are copied out of the pack for it, and deleted once it is done (shaders()).
         if (!shaders_done_ && romfs_pak_) {
+            // the probe read the same index (a damaged pack is refused there): refused here too, never kept
             np::RomfsPakLayout l;
             std::string why;
+            if (!np::read_romfs_pak_index(r_.romfs.path, l, why))
+                refuse("this game folder's romfs.pak is damaged (" + why + "). " + kPrepareFromDump);
             size_t n = 0, in_shader = 0;  // files for the tool, of them in Shader/
-            if (np::read_romfs_pak_index(r_.romfs.path, l, why))
-                for (const np::RomfsPakEntry& f : l.files)
-                    if (shader_input(f.path))
-                        n++, in_shader += f.path.rfind("Shader/", 0) == 0, shader_input_bytes_ += f.size;
-            if (in_shader == 0) {
-                if (why.empty()) why = "it holds no file of the game's Shader folder";
+            for (const np::RomfsPakEntry& f : l.files)
+                if (shader_input(f.path))
+                    n++, in_shader += f.path.rfind("Shader/", 0) == 0, shader_input_bytes_ += f.size;
+            if (in_shader == 0) {  // no shader to give the tool (the probe wants a Shader folder: not met in a game's)
                 shader_input_bytes_ = 0;
                 if (!shader_lists_only_)
-                    refuse("this game folder has no shaders converted for this version, and its romfs.pak cannot give "
-                           "the shader tool the game's shaders (" + why + "). Prepare the game folder from the game's "
-                           "extracted files instead: pick the folder that holds exefs/ and romfs/ (dump the game "
-                           "again from the Switch if you no longer have them)");
+                    refuse("this game folder has no shaders converted for this version, and its romfs.pak holds no "
+                           "file of the game's Shader folder to convert them from. " + std::string(kPrepareFromDump));
                 // the game plays without the lists: the pipeline builder then builds the pipelines played before
-                log("the shaders' program lists cannot be made from romfs.pak (" + why + "): the shaders are kept "
-                    "without them");
+                log("the shaders' program lists cannot be made: romfs.pak holds no file of the game's Shader folder; "
+                    "the shaders are kept without them");
                 shader_lists_only_ = false, shaders_done_ = true;
             } else {
                 log("the shader tool reads the RomFS from romfs.pak: " + std::to_string(n) + " files (" +
@@ -800,6 +804,7 @@ private:
         std::error_code ec;
         auto without = [&](const std::string& why) {
             fs::remove_all(work, ec);
+            if (!fs::exists(out_ / ".import" / "shaders.build_id", ec)) made("shaders");  // kept: for this main
             log("shaders: converted before, kept; their program lists were not made (" + why +
                 "): the pipeline cache is built from the pipelines played instead");
             progress(1);

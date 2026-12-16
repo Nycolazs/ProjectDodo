@@ -685,6 +685,9 @@ public class Prepare extends Activity {
                 + "e extraia o ExeFS e o RomFS de novo");
         PT.put("prepare.romfs.missing", "A pasta do RomFS {} não existe");
         PT.put("prepare.romfs.unreadable", "Não foi possível ler o RomFS: {}");
+        PT.put("prepare.romfs.pak_damaged", "O romfs.pak desta pasta do jogo está danificado ({}). Prepare o jogo de "
+                + "novo a partir dos arquivos extraídos: escolha a pasta que tem exefs/ e romfs/ (faça o dump do jogo "
+                + "de novo no seu Switch se não os tiver mais)");
         PT.put("prepare.romfs.empty", "A pasta do RomFS {} está vazia");
         PT.put("prepare.romfs.skeleton", "O RomFS tem as pastas, mas não os dados dos arquivos ({} de {} arquivos "
                 + "estão vazios): um dump \"esqueleto\". Faça o dump do RomFS de novo, escolhendo Full");

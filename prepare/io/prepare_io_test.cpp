@@ -375,6 +375,20 @@ static void test_layouts() {
     r = probe({s(old)}, quiet());
     if (!r.ok) dump(r);
     CHECK(r.ok && r.romfs.path == s(old / "romfs.pak") && r.romfs.files == uint64_t(make_romfs(g_tmp / "count")));
+    // A pack cut short (the index whole, its last files past the end): damaged, refused with what to do.
+    {
+        const uint64_t whole = fs::file_size(old / "romfs.pak");
+        fs::copy_file(old / "romfs.pak", g_tmp / "whole.pak", fs::copy_options::overwrite_existing);
+        fs::resize_file(old / "romfs.pak", whole - 100);
+        r = probe({s(old)}, quiet());
+        const Message* m = r.find("prepare.romfs.pak_damaged");
+        CHECK(!r.ok && m && m->severity == Severity::Error && m->args.size() == 1 &&
+              m->args[0].find("past its end") != std::string::npos &&
+              m->text.find("pick the folder that holds exefs/ and romfs/") != std::string::npos);
+        fs::copy_file(g_tmp / "whole.pak", old / "romfs.pak", fs::copy_options::overwrite_existing);
+        r = probe({s(old)}, quiet());
+        CHECK(r.ok && !r.find("prepare.romfs.pak_damaged"));
+    }
     // An empty RomFS folder left beside romfs.pak does not hide it; without the pak, it is still reported.
     for (const fs::path& left : {old / "extract" / "romfs", old / "romfs"}) {
         fs::create_directories(left);

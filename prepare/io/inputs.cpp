@@ -14,6 +14,7 @@
 
 #include "io_util.h"
 #include "nso.h"
+#include "romfs_pak.h"
 
 namespace nx::prepare {
 
@@ -89,6 +90,9 @@ const Text kTexts[] = {
      "update 3.0.3. Install it in your emulator, then extract the ExeFS and RomFS again"},
     {"prepare.romfs.missing", Severity::Error, "The RomFS folder {} does not exist"},
     {"prepare.romfs.unreadable", Severity::Error, "The RomFS cannot be read: {}"},
+    {"prepare.romfs.pak_damaged", Severity::Error,
+     "This game folder's romfs.pak is damaged ({}). Prepare the game again from its extracted files: pick the folder "
+     "that holds exefs/ and romfs/ (dump the game again from your Switch if you no longer have them)"},
     {"prepare.romfs.empty", Severity::Error, "The RomFS folder {} is empty"},
     {"prepare.romfs.skeleton", Severity::Error,
      "The RomFS has its folders but not its files' data ({} of {} files are empty): a \"skeleton\" dump. Dump the "
@@ -265,24 +269,6 @@ Walk walk(const fs::path& dir, const std::vector<std::string>& exclude_root) {
     }
     if (ec) w.error = str(dir) + ": " + ec.message();
     return w;
-}
-
-// The index of a romfs.pak (hle_fs.cpp's Pak): path -> size.
-bool read_pak_index(const fs::path& p, std::map<std::string, uint64_t>& files) {
-    FILE* f = detail::open_file(p, "rb");
-    if (!f) return false;
-    std::unique_ptr<FILE, int (*)(FILE*)> hold(f, std::fclose);
-    uint8_t h[12];
-    if (std::fread(h, 1, 12, f) != 12 || std::memcmp(h, "NXRP\x01\0\0\0", 8) != 0) return false;
-    const uint32_t count = detail::rd32(h + 8);
-    for (uint32_t i = 0; i < count; i++) {
-        uint8_t len[2], tail[16];
-        if (std::fread(len, 1, 2, f) != 2) return false;
-        std::string path(size_t(len[0] | len[1] << 8), '\0');
-        if (std::fread(path.data(), 1, path.size(), f) != path.size() || std::fread(tail, 1, 16, f) != 16) return false;
-        files[path] = detail::rd64(tail + 8);
-    }
-    return true;
 }
 
 class Prober {
@@ -561,12 +547,17 @@ private:
         std::error_code ec;
         if (!pak_.empty()) {  // a game folder prepared before: its romfs.pak's index
             info.path = str(pak_);
+            // read as the preparation copies files out of it (romfs_pak.h): a pack cut short or otherwise damaged
+            // is refused here, before anything is made from it
+            RomfsPakLayout l;
+            std::string why;
+            if (!read_romfs_pak_index(str(pak_), l, why)) return add("prepare.romfs.pak_damaged", {why}, info.path);
             std::map<std::string, uint64_t> files;
-            if (!read_pak_index(pak_, files)) return add("prepare.romfs.unreadable", {info.path}, info.path);
             std::set<std::string> top;
-            for (auto& [p, size] : files) {
-                info.files++, info.bytes += size, info.empty_files += size == 0;
-                top.insert(p.substr(0, p.find('/')));
+            for (const RomfsPakEntry& e : l.files) {
+                files[e.path] = e.size;
+                info.files++, info.bytes += e.size, info.empty_files += e.size == 0;
+                top.insert(e.path.substr(0, e.path.find('/')));
             }
             info.walked = true;
             for (const char* d : kRequiredDirs)

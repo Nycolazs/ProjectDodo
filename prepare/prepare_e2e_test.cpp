@@ -361,9 +361,11 @@ static void pak_only(const fs::path& work, const fs::path& prepared, const fs::p
     std::puts("the shader tool failing on the pack's files: the lists left out (the shaders kept), or the stage failed");
     write_file(romfs / "Shader" / "fake_fail", pattern(10, 26));
     as_012(true);
+    fs::remove(old / ".import" / "shaders.build_id");  // a folder from before the record (game.ini's build id): recorded
     r = run_prep(o);
     CHECK(r.last.rc == 0 && r.log.find("their program lists were not made (the shader tool failed (3") != std::string::npos);
     CHECK(text(old / "spirv.pak") == spirv_pak && !fs::exists(old / "spirv" / "programs.tsv"));
+    CHECK(first_line(old / ".import" / "shaders.build_id") == kId303);
     CHECK(!fs::exists(old / ".import" / "shaders_romfs"));
     as_012(false);
     r = run_prep(o);
@@ -371,17 +373,21 @@ static void pak_only(const fs::path& work, const fs::path& prepared, const fs::p
     CHECK(!fs::exists(old / ".import" / "shaders_romfs") && !fs::exists(old / ".import" / "complete"));
     fs::remove(romfs / "Shader" / "fake_fail");
 
-    std::puts("a romfs.pak cut short: refused with what to do when the shaders must be converted, else kept");
-    as_012(false);
-    fs::resize_file(old / "romfs.pak", fs::file_size(old / "romfs.pak") - 1000);
-    r = run_prep(o);
-    CHECK(r.last.rc == 2 && r.last.error.find("lies past its end") != std::string::npos &&
-          r.last.error.find("pick the folder that holds exefs/ and romfs/") != std::string::npos);
-    as_012(true);
-    fs::resize_file(old / "romfs.pak", fs::file_size(old / "romfs.pak") - 1000);
-    r = run_prep(o);
-    CHECK(r.last.rc == 0 && r.log.find("the shaders are kept without them") != std::string::npos);
-    CHECK(text(old / "spirv.pak") == spirv_pak);
+    std::puts("a romfs.pak cut short: refused at the check, with what to do, shaders converted or not");
+    for (bool shaders : {false, true}) {
+        as_012(shaders);
+        fs::resize_file(old / "romfs.pak", fs::file_size(old / "romfs.pak") - 1000);
+        r = run_prep(o);
+        CHECK(r.last.rc == 2 && r.last.error.find("romfs.pak is damaged (") != std::string::npos &&
+              r.last.error.find("lies past its end") != std::string::npos &&
+              r.last.error.find("pick the folder that holds exefs/ and romfs/") != std::string::npos &&
+              r.last.error.find("dump the game again") != std::string::npos);
+        CHECK(!r.stages.count(prep::Stage::Shaders) && !fs::exists(old / "spirv" / "programs.tsv"));
+        CHECK(!shaders || text(old / "spirv.pak") == spirv_pak);
+        bool said = false;
+        for (const Message& m : r.last.messages) said |= m.key == "prepare.romfs.pak_damaged";
+        CHECK(said);
+    }
 
     set_env("NX_FAKE_SHADER_SEEN", nullptr);
     fs::remove_all(old);
