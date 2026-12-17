@@ -1285,19 +1285,20 @@ void crash(int sig, siginfo_t* info, void* uc) {
     {  // where in the app: the boot's own code runs before any guest thread, so the lines below may not come
         const auto& m = static_cast<ucontext_t*>(uc)->uc_mcontext;
         auto where = [](uint64_t a, char* out, size_t n) {
+            a &= 0x0000ffffffffffffull;  // user addresses fit 48 bits: the bits above can hold a PAC signature or a tag
             Dl_info d{};
             if (a && dladdr(reinterpret_cast<void*>(a), &d) && d.dli_fname) {
                 const char* f = std::strrchr(d.dli_fname, '/');
                 std::snprintf(out, n, "%s+%llx (%s)", f ? f + 1 : d.dli_fname,
                               (unsigned long long)(a - uint64_t(d.dli_fbase)), d.dli_sname ? d.dli_sname : "?");
             } else {
-                std::snprintf(out, n, "%llx", (unsigned long long)a);
+                std::snprintf(out, n, "0x%llx", (unsigned long long)a);
             }
         };
         char pc[256], lr[256];
         where(uint64_t(m.pc), pc, sizeof pc);
         where(uint64_t(m.regs[30]), lr, sizeof lr);
-        nx::log("CRASH: signal %d, fault address %p, at %s, called from %s", sig, info->si_addr, pc, lr);
+        nx::log("CRASH: signal %d, fault address %p, at %s, lr %s", sig, info->si_addr, pc, lr);
     }
     if (nx::self_thread()) {
         nx::CPU& c = nx::current_cpu();
