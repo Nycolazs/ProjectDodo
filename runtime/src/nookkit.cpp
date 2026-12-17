@@ -51,6 +51,7 @@
 #include <mutex>
 #include <set>
 #include <string_view>
+#include <cstdio>
 
 #include <nx/runtime.h>
 
@@ -1420,23 +1421,47 @@ void install_pack(std::map<std::string, int64_t>& growth, std::map<std::string, 
 void install_river_jump(const std::map<std::string, std::string>& served) {
     const char* on = std::getenv("NX_RIVER_JUMP");
     if (!on || on[0] != '1') return;
+
     const std::string path = "Pack/StaticParam.pack";
     const auto it = served.find(path);
     const std::string pack = it != served.end() ? it->second : read_game_file(path);
+
     if (pack.empty()) {
         log("river jump: the game has no %s: not applied", path.c_str());
         return;
     }
+
     int changed = 0;
     std::string why;
-    std::string out = nookkit::set_pack_number(pack, "Actor/PlayerActor.byml", "mJumpValleyMaxDist_Water", 100.0,
-                                               &changed, &why);
+
+    std::string out = nookkit::set_pack_number(
+        pack, "Actor/PlayerActor.byml",
+        "mJumpValleyMaxDist_Water", 100.0,
+        &changed, &why);
+
+    // Fall back to the CRC32-hashed parameter key.
+    if (out.empty()) {
+        char key[9];
+        std::snprintf(key, sizeof(key), "%08x",
+                      static_cast<unsigned int>(
+                          zip::crc32("mJumpValleyMaxDist_Water.f32")));
+
+        changed = 0;
+        why.clear();
+
+        out = nookkit::set_pack_number(
+            pack, "Actor/PlayerActor.byml",
+            key, 100.0, &changed, &why);
+    }
+
     if (out.empty()) {
         log("river jump: %s: %s: not applied", path.c_str(), why.c_str());
         return;
     }
-    log("river jump: %s: %s mJumpValleyMaxDist_Water = 100 (%d value%s, in memory)", path.c_str(), why.c_str(), changed,
-        changed == 1 ? "" : "s");
+
+    log("river jump: %s: %s mJumpValleyMaxDist_Water = 100 (%d value%s, in memory)",
+        path.c_str(), why.c_str(), changed, changed == 1 ? "" : "s");
+
     add_virtual_file(path, std::move(out));
 }
 
