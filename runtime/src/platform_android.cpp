@@ -1282,7 +1282,23 @@ void keep_signal_handlers() {
 
 void crash(int sig, siginfo_t* info, void* uc) {
     if ((sig == SIGSEGV || sig == SIGBUS) && nx::plat::write_watch_fault(info->si_addr)) return;  // write_watch.cpp
-    nx::log("CRASH: signal %d, fault address %p", sig, info->si_addr);
+    {  // where in the app: the boot's own code runs before any guest thread, so the lines below may not come
+        const auto& m = static_cast<ucontext_t*>(uc)->uc_mcontext;
+        auto where = [](uint64_t a, char* out, size_t n) {
+            Dl_info d{};
+            if (a && dladdr(reinterpret_cast<void*>(a), &d) && d.dli_fname) {
+                const char* f = std::strrchr(d.dli_fname, '/');
+                std::snprintf(out, n, "%s+%llx (%s)", f ? f + 1 : d.dli_fname,
+                              (unsigned long long)(a - uint64_t(d.dli_fbase)), d.dli_sname ? d.dli_sname : "?");
+            } else {
+                std::snprintf(out, n, "%llx", (unsigned long long)a);
+            }
+        };
+        char pc[256], lr[256];
+        where(uint64_t(m.pc), pc, sizeof pc);
+        where(uint64_t(m.regs[30]), lr, sizeof lr);
+        nx::log("CRASH: signal %d, fault address %p, at %s, called from %s", sig, info->si_addr, pc, lr);
+    }
     if (nx::self_thread()) {
         nx::CPU& c = nx::current_cpu();
         nx::log("  guest lr %s  sp %llx", nx::describe(c.x[30]).c_str(), (unsigned long long)c.x[31]);
