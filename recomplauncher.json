@@ -58,7 +58,8 @@
       "RECOMPLAUNCHER": "1",
       "NX_DATA_ROOT": "{data}/game",
       "NX_LOG": "{data}/game/nx_play.log"
-    }
+    },
+    "opens": "launcher"
   },
   "saves": [
     "{data}/game/user/device_save",
@@ -477,6 +478,12 @@
     },
     "macos": {
       "version": "15"
+    },
+    "minimum": {
+      "os": "Windows 10 or 11, x64; Linux x86-64 with glibc 2.35 or newer; macOS 15 or newer on Apple Silicon (M1 or newer)",
+      "cpu": "Windows and Linux: a CPU with SSE4.2 (faster with AVX2)",
+      "gpu": "Windows and Linux: a GPU whose driver has Vulkan 1.3",
+      "storage": "The game's files are about 10.5 GB, and preparing needs more"
     }
   }
 }
