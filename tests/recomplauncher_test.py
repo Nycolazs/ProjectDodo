@@ -62,7 +62,8 @@ for part, program in (("start", "ACNHRecomp Launcher"), ("prepare", "acnh_prepar
     check(f'"$M/{program}"' in packages["mac"], f"{part}: in the app")
 # The folder as NX_DATA_ROOT, which the launcher takes when RECOMPLAUNCHER=1 (pages_init) and hands to the player.
 check(m["start"] == {"program": m["start"]["program"],
-                     "env": {"RECOMPLAUNCHER": "1", "NX_DATA_ROOT": "{data}/game", "NX_LOG": "{data}/game/nx_play.log"}},
+                     "env": {"RECOMPLAUNCHER": "1", "NX_DATA_ROOT": "{data}/game", "NX_LOG": "{data}/game/nx_play.log"},
+                     "opens": "launcher"},
       "start: the folder")
 pages = text("launcher/pages.cpp")
 check('SDL_getenv("NX_DATA_ROOT"); updated_elsewhere()' in pages and 'getenv("RECOMPLAUNCHER")' in text("launcher/desktop.cpp"),
